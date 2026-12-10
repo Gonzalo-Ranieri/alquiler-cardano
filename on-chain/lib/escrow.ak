@@ -83,3 +83,137 @@ pub type EscrowRedeemer {
   /// by this module — that is shared ticket B3's responsibility.
   StartDispute
 }
+
+// ----------------------------------- TESTS -------------------------------------
+// ---------------------------------------------------------------------------
+//
+// `EscrowDatum` and `EscrowRedeemer` carry no validation logic of their own
+// (that is B1.2/B1.3's job), so these tests only guard the type contract
+// itself: that it builds with sensible field combinations, that every
+// `EscrowState` and `EscrowRedeemer` variant still exists and is reachable
+// through a `when`, and that `EscrowDatum` has the structural equality the
+// downstream validators rely on. A future edit that silently drops a variant
+// fails to compile here (the `when` below stops being exhaustive, or loses a
+// constructor it referenced), rather than only surfacing once B1.2/B1.3 try
+// to match on it.
+
+const landlord_vk =
+  #"11111111111111111111111111111111111111111111111111111111"
+
+const tenant_vk =
+  #"22222222222222222222222222222222222222222222222222222222"
+
+fn mock_landlord() -> Address {
+  address.from_verification_key(landlord_vk)
+}
+
+fn mock_tenant() -> Address {
+  address.from_verification_key(tenant_vk)
+}
+
+fn mock_datum(state: EscrowState) -> EscrowDatum {
+  EscrowDatum {
+    deposit_amount: 5_000_000,
+    landlord: mock_landlord(),
+    tenant: mock_tenant(),
+    deadline: 1_893_456_000_000,
+    state,
+  }
+}
+
+/// A datum built from valid, distinct field values carries those exact
+/// values back out unchanged.
+test datum_construction_holds_its_fields() {
+  let datum = mock_datum(Active)
+  and {
+    datum.deposit_amount == 5_000_000,
+    datum.landlord == mock_landlord(),
+    datum.tenant == mock_tenant(),
+    datum.deadline == 1_893_456_000_000,
+    datum.state == Active,
+  }
+}
+
+/// Landlord and tenant are independent addresses: the datum doesn't collapse
+/// them, which would make `ReleaseToLandlord` and `RefundToTenant` send to
+/// the same place.
+test datum_landlord_and_tenant_are_distinct() {
+  let datum = mock_datum(Active)
+  datum.landlord != datum.tenant
+}
+
+/// Two datums built from the same field values are structurally equal.
+test datum_equality_same_values() {
+  mock_datum(Active) == mock_datum(Active)
+}
+
+/// Two datums differing only in `state` are not equal.
+test datum_equality_differs_by_state() {
+  mock_datum(Active) != mock_datum(Released)
+}
+
+/// Two datums differing only in `deposit_amount` are not equal.
+test datum_equality_differs_by_amount() {
+  let base = mock_datum(Active)
+  let other = EscrowDatum { ..base, deposit_amount: base.deposit_amount + 1 }
+  base != other
+}
+
+// --- EscrowState: one test per variant --------------------------------------
+//
+// `describe_state` is intentionally local to the tests: it exists only so
+// that each test below forces the compiler to keep matching the full set of
+// `EscrowState` constructors. If a variant is renamed or removed, this stops
+// compiling here rather than silently changing behavior for B1.2/B1.3.
+
+fn describe_state(state: EscrowState) -> ByteArray {
+  when state is {
+    Active -> "active"
+    Released -> "released"
+    Refunded -> "refunded"
+    InDispute -> "in_dispute"
+  }
+}
+
+test state_active_is_matched() {
+  describe_state(Active) == "active"
+}
+
+test state_released_is_matched() {
+  describe_state(Released) == "released"
+}
+
+test state_refunded_is_matched() {
+  describe_state(Refunded) == "refunded"
+}
+
+test state_in_dispute_is_matched() {
+  describe_state(InDispute) == "in_dispute"
+}
+
+// --- EscrowRedeemer: one test per variant ------------------------------------
+
+fn describe_redeemer(redeemer: EscrowRedeemer) -> ByteArray {
+  when redeemer is {
+    Deposit -> "deposit"
+    ReleaseToLandlord -> "release_to_landlord"
+    RefundToTenant -> "refund_to_tenant"
+    StartDispute -> "start_dispute"
+  }
+}
+
+test redeemer_deposit_is_matched() {
+  describe_redeemer(Deposit) == "deposit"
+}
+
+test redeemer_release_to_landlord_is_matched() {
+  describe_redeemer(ReleaseToLandlord) == "release_to_landlord"
+}
+
+test redeemer_refund_to_tenant_is_matched() {
+  describe_redeemer(RefundToTenant) == "refund_to_tenant"
+}
+
+test redeemer_start_dispute_is_matched() {
+  describe_redeemer(StartDispute) == "start_dispute"
+}
