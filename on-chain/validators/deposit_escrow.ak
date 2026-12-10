@@ -47,20 +47,23 @@
 
 use aiken/collection/list
 use aiken/interval
+use cardano/address
 use cardano/address.{Address, VerificationKey}
 use cardano/assets
-use cardano/transaction.{NoDatum, Output, OutputReference, Transaction, placeholder}
+use cardano/transaction.{
+  InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
+}
 use escrow.{
-  Active, Deposit, EscrowDatum, EscrowRedeemer, RefundToTenant,
+  Active, Deposit, EscrowDatum, EscrowRedeemer, InDispute, RefundToTenant,
   ReleaseToLandlord, ResolveDispute, StartDispute,
 }
-use helpers.{mock_output_reference}
+use helpers.{mock_output_reference, value_covers}
 
 validator deposit_escrow {
   spend(
     datum: Option<EscrowDatum>,
     redeemer: EscrowRedeemer,
-    _own_ref: OutputReference,
+    own_ref: OutputReference,
     self: Transaction,
   ) {
     expect Some(escrow_datum) = datum
@@ -70,9 +73,7 @@ validator deposit_escrow {
       // Never a valid way to spend an existing escrow UTxO — see module
       // doc comment, "Why `Deposit` is not a spend check".
       Deposit -> False
-      // Placeholder: dispute resolution is shared ticket B3's scope.
-      // Reject rather than silently letting disputes through unresolved.
-      StartDispute -> False
+      StartDispute -> validate_start_dispute(escrow_datum, self, own_ref)
       // Placeholder: the 2-of-3 quorum lands with ticket B3.
       ResolveDispute { .. } -> False
     }
@@ -80,6 +81,62 @@ validator deposit_escrow {
 
   else(_) {
     fail
+  }
+}
+
+/// `StartDispute`: the deposit stays locked at the escrow's own address and
+/// the escrow moves to `InDispute`, out of the parties' unilateral control.
+///
+/// Either the landlord or the tenant may open the dispute, so it cannot be
+/// used to seize anything — it moves no funds. What it does is hand the
+/// decision over from "both parties must agree" to the two-of-three quorum.
+fn validate_start_dispute(
+  datum: EscrowDatum,
+  self: Transaction,
+  own_ref: OutputReference,
+) -> Bool {
+  and {
+    datum.state == Active,
+    signed_by(self, datum.landlord) || signed_by(self, datum.tenant),
+    disputed_successor(datum, self, own_ref),
+  }
+}
+
+/// Whether the transaction leaves exactly one successor at the escrow's own
+/// address, carrying at least the spent value and the same datum with the
+/// state set to `InDispute`.
+///
+/// The successor check is what keeps a dispute from moving money: the deposit
+/// cannot leave the escrow address, and the escrow's identity (amount,
+/// landlord, tenant, deadline) cannot change while it is contested.
+fn disputed_successor(
+  datum: EscrowDatum,
+  self: Transaction,
+  own_ref: OutputReference,
+) -> Bool {
+  when list.find(self.inputs, fn(input) { input.output_reference == own_ref }) is {
+    None -> False
+    Some(own_input) ->
+      when list.filter(self.outputs, fn(output) { output.address == own_input.output.address }) is {
+        [successor] ->
+          and {
+            value_covers(own_input.output.value, successor.value),
+            carries_disputed_datum(successor, datum),
+          }
+        _ -> False
+      }
+  }
+}
+
+/// Whether the output carries the escrow's own datum, inline, with the state
+/// set to `InDispute` and every other field unchanged.
+fn carries_disputed_datum(successor: Output, datum: EscrowDatum) -> Bool {
+  when successor.datum is {
+    InlineDatum(raw) -> {
+      expect disputed: EscrowDatum = raw
+      disputed == EscrowDatum { ..datum, state: InDispute }
+    }
+    _ -> False
   }
 }
 
@@ -278,13 +335,6 @@ test fail_release_to_landlord_when_already_released() fail {
   deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
-// --- rejection: StartDispute is a placeholder, not an escape hatch ---
-
-test fail_start_dispute_is_rejected() fail {
-  let datum = test_datum()
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), placeholder)
-}
-
 // --- rejection: ResolveDispute is a placeholder until the quorum lands ---
 
 test fail_resolve_dispute_is_rejected() fail {
@@ -295,6 +345,143 @@ test fail_resolve_dispute_is_rejected() fail {
     mock_output_reference(0),
     placeholder,
   )
+}
+
+// --- StartDispute: the deposit freezes in place and the state moves -------
+
+/// The address the deposit is locked at. The validator never checks that it
+/// is a script address -- it compares the spent input's address with the
+/// successor's -- but a script address keeps the test honest about what the
+/// escrow's own address is.
+fn escrow_address() -> Address {
+  address.from_script(#"66666666666666666666666666666666666666666666666666666666")
+}
+
+/// The escrow UTxO a dispute is opened from: the deposit, at the escrow's own
+/// address.
+fn escrow_input() -> Input {
+  Input {
+    output_reference: mock_output_reference(0),
+    output: Output {
+      address: escrow_address(),
+      value: assets.from_lovelace(50_000_000),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
+/// The successor a dispute must produce: the same address, the same value,
+/// and the same datum with the state set to `InDispute`.
+fn dispute_successor(datum: EscrowDatum) -> Output {
+  Output {
+    address: escrow_address(),
+    value: assets.from_lovelace(50_000_000),
+    datum: InlineDatum(EscrowDatum { ..datum, state: InDispute }),
+    reference_script: None,
+  }
+}
+
+test success_start_dispute_by_landlord() {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [dispute_successor(datum)],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+test success_start_dispute_by_tenant() {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [tenant_vkh],
+      outputs: [dispute_successor(datum)],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+test fail_start_dispute_without_a_party() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [],
+      outputs: [dispute_successor(datum)],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+test fail_start_dispute_when_already_in_dispute() fail {
+  let datum = EscrowDatum { ..test_datum(), state: escrow.InDispute }
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [dispute_successor(datum)],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+test fail_start_dispute_when_already_released() fail {
+  let datum = EscrowDatum { ..test_datum(), state: escrow.Released }
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [dispute_successor(datum)],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+/// A dispute moves no funds: the successor must carry at least what the
+/// spent UTxO carried.
+test fail_start_dispute_drops_the_deposit() fail {
+  let datum = test_datum()
+  let short =
+    Output {
+      address: escrow_address(),
+      value: assets.from_lovelace(49_999_999),
+      datum: InlineDatum(EscrowDatum { ..datum, state: InDispute }),
+      reference_script: None,
+    }
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [short],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+}
+
+/// A dispute cannot strand the deposit either: the successor has to be at
+/// the escrow's own address, so the funds cannot leave it.
+test fail_start_dispute_moves_the_funds_out() fail {
+  let datum = test_datum()
+  let elsewhere =
+    Output {
+      address: test_landlord(),
+      value: assets.from_lovelace(50_000_000),
+      datum: InlineDatum(EscrowDatum { ..datum, state: InDispute }),
+      reference_script: None,
+    }
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [escrow_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [elsewhere],
+    }
+  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 // --- rejection: Deposit is never a valid redeemer to spend an existing UTxO ---
