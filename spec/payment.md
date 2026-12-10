@@ -61,13 +61,11 @@ Common checks, for every redeemer:
 1. The spent UTxO carries exactly one schedule token.
 2. Exactly one output carries exactly one schedule token, and it sits at the
    same script address as the spent UTxO. That output is the next state UTxO.
-3. The transaction's validity range has a finite lower bound. `paid_at` is that
-   bound (plus one when the bound is exclusive).
 
 | Redeemer          | Must hold                                                                 |
 |-------------------|---------------------------------------------------------------------------|
 | `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range; `paid_at >= next_due - period`; the tenant signs; the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
-| `CheckArrears`    | `paid_at > next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
+| `CheckArrears`    | The transaction's earliest execution time (finite lower bound, plus one when exclusive) is strictly after `next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
 | `StartDispute`    | Always rejected. Placeholder for ticket B3.                               |
 
 ## Transactions
