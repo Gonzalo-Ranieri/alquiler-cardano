@@ -23,3 +23,7 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Yaci CLI local run artifacts (created by `yaci-devkit` runs)
+logs/
+yaci-cli.history
