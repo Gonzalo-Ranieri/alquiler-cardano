@@ -13,8 +13,8 @@
 Context:
   repos: /tmp/opencode/lane-b -> Gonzalo-Ranieri/alquiler-cardano (single repo)
   base: staging (source: merged PRs — PR #5 merged 2026-12-10 20:09 UTC, commit d0517b2)
-  branch: feat/b3-dispute-multisig (forked from staging @ d0517b2)
-  spec: spec/ (plain Markdown; new spec/dispute.md drafted by this plan)
+  branch: feat/b3-dispute-multisig (forked from staging @ d0517b2, rebased onto staging @ 5b712d8)
+  spec: spec/ (plain Markdown; spec/dispute.md promoted from draft to the real spec)
 Gates:
   build: just build
   test: just test
@@ -22,18 +22,88 @@ Gates:
   coverage: none
 Skills:
   plan: martin-plan, ponytail, contract-first, security-and-hardening
-  work: + test-driven-development, incremental-implementation   # load at work time
+  work: + test-driven-development, incremental-implementation, git-workflow-and-versioning
+  work (reused): security-and-hardening (the security trigger fires: payment logic and
+    authorisation changed, so every green commit carries a rejection test), ponytail
+    (Gate A at each green point), contract-first (the on-chain redeemer vocabulary and
+    the off-chain encoders are one contract across both sides)
 Design:
   deferred: see "Risks and triggers"
   diagnosis: see "Diagnosis" below
 Handoff:
-  stage: plan-awaiting-approval
-  next: Juan approves or amends the seven decisions in §2.5, then martin-work starts from task T1.
+  stage: work-green
+  next: martin-verify re-runs the gates on a clean checkout and hands the result to
+    martin-pr. Nothing is pushed: the branch is local.
 ```
 
-> `stage:` is `plan-awaiting-approval`, not the skill's default `plan-approved`:
-> the plan stage is complete, but **approval is Juan's**, and this file must not
-> claim a sign-off that has not happened.
+> `stage:` was `plan-awaiting-approval`; Juan approved the seven decisions of §2.5
+> ("dale"), so the work stage ran from T1. The plan's task list, its ordering
+> constraints and its DoD were followed as written — see "Work delta" for the
+> three points where the work had to read the plan differently, and why.
+
+---
+
+## Work delta
+
+Nine commits, one per task, each green on its own. The plan's ordering
+constraints held: T1 before T2 before T3, and T3 + T4 + T5 in one commit.
+
+| Commit | Task | What landed |
+|---|---|---|
+| `b82d1cb` | T1 | `ResolveDispute { to_landlord: Bool }` appended last to `EscrowRedeemer` (the existing constructor indices do not move); the validator rejects it for now. |
+| `602fb7b` | T2 | `StartDispute` implemented: the successor sits at the escrow's own address, carries at least the spent value, and carries the same datum with the state changed. |
+| `23067ab` | T3 + T4 + T5 | The validator is parameterised with the arbiter's key hash; `ResolveDispute` enforces the two-of-three quorum over distinct parties, with the recipient among the signers; the off-chain applies the same parameter in the same commit; the specs move with the code. |
+| `6874a8a` | T6 | The escrow datum codec and `readEscrowState()`. |
+| `d59c0ca` | T7 | The `startDispute` builder. |
+| `daa02c2` | T8 | The `resolveDispute` builder and its quorum guards. |
+| `8b35040` | T9 | The devnet round-trip: create → dispute → resolve 2-of-3 → payout. |
+| `2c1755a` | T10 | The README's dispute section and the public export of the escrow bindings. |
+
+**Three places where the work read the plan differently** (all deliberate, all
+in the direction of less duplication and clearer failures):
+
+1. **T6 — one codec, not two.** The plan said to port the datum codec from
+   `payment.ts` into `escrow.ts`. That would have put a second address encoder
+   next to the one `escrow.ts` already had (`addressToPlutusData`). The two
+   were proven to agree byte for byte on the pinned Mesh version, so instead
+   the codec moved to its own module, `off-chain/src/plutus-data.ts`, and both
+   protocols import it. `escrow.ts` keeps its own encoder because it enforces
+   a rule the generic one does not: the landlord and the tenant must be
+   key-based.
+2. **T7 — the guard message.** The plan's T7 red expected `startDispute` to
+   throw `"the escrow is not in dispute (state: active)"`, but that message
+   describes `resolveDispute`'s precondition. `startDispute` needs the escrow
+   to be *active*, so it throws the mirror: `"the escrow is not active
+   (state: in_dispute)"`. `resolveDispute` throws the plan's message verbatim.
+3. **T7/T8 — where the transaction is asserted.** The plan's unit tests wanted
+   the built transaction inspected. Building needs protocol parameters and a
+   chain, so the offline unit tests cover the guards (which is where the AC
+   "fail clearly with one signature" lives) and the built transaction is
+   asserted on the devnet, where the test checks that the resolution declares
+   exactly two required signers.
+
+**Also moved:** `value_covers` went from `payment.ak` to the shared
+`on-chain/lib/helpers.ak`. It is the same value-preservation predicate, and a
+dispute must not drain the escrow either; one definition, one place.
+
+**The security gate held.** The change touches payment logic and authorisation,
+so every green commit carries a rejection test, not only a happy path: the
+Aiken suite has the single-signature, unrelated-signature, wrong-recipient,
+missing-payout, wrong-address and arbiter-as-landlord rejections; the off-chain
+suite has the quorum guards; the devnet test has the single-signature refusal.
+
+### Evidence (work stage, clean checkout)
+
+```
+just build  →  Summary 0 errors, 0 warnings · Bundled 10 validators · ✓ Build complete
+just test   →  Summary 107 checks, 0 errors, 0 warnings
+               Test Files  9 passed (9)
+                    Tests  32 passed (32)
+               ✓  All tests passed
+```
+
+Upstream: 90 checks / 19 tests. Here: **107 checks / 32 tests** (+17 on-chain,
++13 off-chain).
 
 ---
 
