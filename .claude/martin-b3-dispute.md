@@ -27,13 +27,20 @@ Skills:
     authorisation changed, so every green commit carries a rejection test), ponytail
     (Gate A at each green point), contract-first (the on-chain redeemer vocabulary and
     the off-chain encoders are one contract across both sides)
+  verify: + ponytail-review (Gate B, this stage's sole ownership of the diff-level
+    laziness pass), + security-and-hardening (re-read for the verification pass: the
+    diff touches payment logic and authorisation, and the rejection tests were checked
+    one by one). Reused from plan/work: test-driven-development (the suites it wrote
+    are the evidence), git-workflow-and-versioning.
 Design:
   deferred: see "Risks and triggers"
   diagnosis: see "Diagnosis" below
 Handoff:
-  stage: work-green
-  next: martin-verify re-runs the gates on a clean checkout and hands the result to
-    martin-pr. Nothing is pushed: the branch is local.
+  stage: verified
+  next: martin-pr drafts the PR body from the Evidence above. The branch is still local:
+    nothing is pushed. Two things are worth Juan's attention before the PR —
+    C1.2 (Gonzalo) lands on the same base and touches the same off-chain file, and the
+    escrow's script address changed with the parameterisation, so D3b has to record it.
 ```
 
 > `stage:` was `plan-awaiting-approval`; Juan approved the seven decisions of §2.5
