@@ -55,6 +55,10 @@ just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
 ```
 
+## Branching workflow
+
+Each ticket is developed on its own branch and only merges into `staging` once tested; `staging` only merges into `master` once both of our lanes converge there and the full suite passes together. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow and branch naming convention.
+
 ## Development
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
