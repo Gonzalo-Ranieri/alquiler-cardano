@@ -126,3 +126,10 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preview
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Pitch (PDF)
+
+The business pitch for this project — problem, solution, business model with the
+numbers behind it, technical demo, risks, and the team — is available as a PDF
+at [`docs/pitch.pdf`](docs/pitch.pdf). The full written narrative behind it,
+with the sources for every external figure, is in [`docs/pitch.md`](docs/pitch.md).
