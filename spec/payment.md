@@ -66,7 +66,7 @@ Common checks, for every redeemer:
 
 | Redeemer          | Must hold                                                                 |
 |-------------------|---------------------------------------------------------------------------|
-| `RegisterPayment` | `paid_at >= next_due - period`; the tenant signs; the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
+| `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range; `paid_at >= next_due - period`; the tenant signs; the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
 | `CheckArrears`    | `paid_at > next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
 | `StartDispute`    | Always rejected. Placeholder for ticket B3.                               |
 
@@ -87,7 +87,7 @@ Common checks, for every redeemer:
 | Inputs  | The state UTxO, plus the tenant's funding UTxOs. |
 | Signers | The tenant. |
 | Outputs | The rent (`amount` of `asset`) to the landlord; the next state UTxO with the appended receipt and `next_due + period`. |
-| Redeemer | `RegisterPayment`. |
+| Redeemer | `RegisterPayment { paid_at }` (the payment timestamp). |
 
 ### Check arrears
 

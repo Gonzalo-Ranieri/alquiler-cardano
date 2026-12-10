@@ -65,8 +65,9 @@ pub type PaymentDatum {
 pub type PaymentRedeemer {
   /// Register one payment: pay `amount` of `asset` to `landlord`, append a
   /// receipt to the history, advance `next_due` by `period`, and clear
-  /// `arrears`. Rejected before the current period opens.
-  RegisterPayment
+  /// `arrears`. `paid_at` is the payment timestamp and must fall inside the
+  /// transaction's validity range. Rejected before the current period opens.
+  RegisterPayment { paid_at: Int }
   /// Flag the schedule as overdue once the transaction is provably past
   /// `next_due`. Does not move funds or change the schedule dates.
   CheckArrears
