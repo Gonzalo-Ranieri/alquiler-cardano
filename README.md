@@ -76,12 +76,39 @@ just test-on-chain
 
 ## Off-chain: MeshJS
 
-The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
+The `off-chain/` directory contains the transaction building and submission
+logic written in TypeScript, for both the gift-card example and the
+periodic-payment protocol (`src/payment.ts`).
 
 ```bash
 just build-off-chain
 just test-off-chain
 ```
+
+## Periodic payments (B2/C2)
+
+The periodic-payment protocol is a second on-chain module: a tenant and a
+landlord agree on a rent schedule, a one-shot schedule token tags the state
+UTxO, every payment appends an immutable receipt, and an overdue schedule can
+be flagged by anyone without moving funds. The rent asset is configurable
+(lovelace or any native asset). See [`spec/payment.md`](spec/payment.md).
+
+- On-chain: `on-chain/lib/payment_types.ak` and
+  `on-chain/validators/payment.ak` (one-shot mint policy + spending validator).
+- Off-chain: `off-chain/src/payment.ts` — `PaymentContract` exposes
+  `getScripts`, `createSchedule`, `registerPayment`, `checkArrears` and
+  `readState`.
+- Tests: `just test` runs the Aiken unit tests, the off-chain unit tests, and,
+  when a devnet is available, the real round-trip (create → pay → arrears).
+  For a persistent devnet:
+
+  ```bash
+  just -f devnet/Justfile dev      # wait until the API is serving
+  cd off-chain
+  INDEXER_URL=http://localhost:8080/api/v1/ YACI_ADMIN_URL=http://localhost:10000 \
+    npx vitest run
+  cd .. && just -f devnet/Justfile clean
+  ```
 
 ## Devnet: Yaci DevKit
 

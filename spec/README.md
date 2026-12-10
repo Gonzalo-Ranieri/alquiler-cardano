@@ -26,3 +26,4 @@ against: if the code and the spec disagree, one of them is wrong.
 - [`escrow.md`](escrow.md): the security-deposit escrow protocol —
   `EscrowDatum`/`EscrowRedeemer` (ticket B1.1) and the `deposit_escrow`
   spending validator that enforces create/release/refund (ticket B1.2).
+- [`payment.md`](payment.md): periodic rent payments (tickets B2/C2).

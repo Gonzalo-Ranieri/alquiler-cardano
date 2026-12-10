@@ -1,4 +1,4 @@
-# Off-chain component (MeshJS) — GiftCard
+# Off-chain component (MeshJS) — GiftCard + periodic payments
 # Part of alquiler-cardano
 #
 # @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
