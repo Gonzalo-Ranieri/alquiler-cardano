@@ -8,6 +8,8 @@ import {
   guard,
   IFetcher,
   ISubmitter,
+  mBool,
+  mConStr,
   mConStr0,
   mConStr3,
   mPubKeyAddress,
@@ -139,6 +141,12 @@ export type EscrowDatum = {
 /** An escrow read from chain: its datum plus the UTxO that carries it. */
 export type EscrowStateView = EscrowDatum & { utxo: UTxO };
 
+/** The three parties of a dispute: the two named on the datum, and the arbiter. */
+export type DisputeParty = "landlord" | "tenant" | "arbiter";
+
+/** The parties a dispute can be resolved by. */
+const DISPUTE_PARTIES: DisputeParty[] = ["landlord", "tenant", "arbiter"];
+
 /**
  * Decode an on-chain `EscrowDatum`.
  *
@@ -246,6 +254,7 @@ export class DepositEscrowContract {
   private readonly builder: TxBuilder;
   private readonly spendCompiledCode: string;
   private readonly networkId: number;
+  private readonly arbiterKeyHash: string;
 
   constructor(input: DepositEscrowContractInput) {
     this.provider = input.provider;
@@ -253,6 +262,7 @@ export class DepositEscrowContract {
     this.networkId = input.network === "mainnet" ? 1 : 0;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     assertValidArbiterKeyHash(input.arbiterKeyHash);
+    this.arbiterKeyHash = input.arbiterKeyHash;
     // The arbiter is part of the validator's identity: the script address
     // depends on it, so the parameter has to be applied before the address is
     // derived.
@@ -371,6 +381,74 @@ export class DepositEscrowContract {
     if (escrowUtxo.output.plutusData === undefined) {
       throw new Error("the escrow UTxO does not carry an inline datum");
     }
+  }
+
+  /**
+   * Build the transaction that resolves a dispute with a two-of-three quorum.
+   *
+   * `signers` names the two distinct parties of {landlord, tenant, arbiter}
+   * that sign the resolution, and the party that receives the deposit has to
+   * be one of them. The two are declared as required signers, so the ledger
+   * enforces both signatures and the local evaluator sees them.
+   *
+   * Returns the built, UNSIGNED transaction: the caller collects the two
+   * signatures and submits it.
+   */
+  resolveDispute = async (
+    escrowUtxo: UTxO,
+    params: { toLandlord: boolean; signers: DisputeParty[] },
+  ): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
+    const datum = decodeEscrowDatum(this.rawDatum(escrowUtxo), this.networkId);
+    if (datum.state !== "in_dispute") {
+      throw new Error(`the escrow is not in dispute (state: ${datum.state})`);
+    }
+    const parties = this.distinctParties(params.signers);
+    const recipient = params.toLandlord ? "landlord" : "tenant";
+    if (!parties.includes(recipient)) {
+      throw new Error("the party that receives the deposit must be one of the two who sign it");
+    }
+    const recipientAddress = params.toLandlord ? datum.landlord : datum.tenant;
+
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: escrowUtxo,
+          script: { code: this.spendCompiledCode, version: LANGUAGE_VERSION },
+          // `ResolveDispute` is the fifth variant of `EscrowRedeemer`.
+          redeemer: { data: mConStr(4, [mBool(params.toLandlord)]) },
+          label: "escrow",
+        }),
+        output({
+          address: recipientAddress,
+          // The whole deposit goes to the party that was ruled in favour.
+          value: escrowUtxo.output.amount,
+          label: "payout",
+        }),
+        ...parties.map((party) => guard.pubKey({ keyHash: this.keyHashOfParty(party, datum) })),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  /**
+   * The two distinct parties of the quorum. A party repeated, or a party that
+   * is not one of the three, does not make a quorum.
+   */
+  private distinctParties(signers: DisputeParty[]): DisputeParty[] {
+    const unique = [...new Set(signers.filter((party) => DISPUTE_PARTIES.includes(party)))];
+    if (unique.length !== 2) {
+      throw new Error(
+        `a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got ${unique.length}`,
+      );
+    }
+    return unique;
+  }
+
+  /** The payment key hash of a party: the arbiter's is a deployment constant. */
+  private keyHashOfParty(party: DisputeParty, datum: EscrowDatum): string {
+    if (party === "arbiter") return this.arbiterKeyHash;
+    return this.keyHashOf(party === "landlord" ? datum.landlord : datum.tenant);
   }
 
   /**

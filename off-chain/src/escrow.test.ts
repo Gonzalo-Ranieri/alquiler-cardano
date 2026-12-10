@@ -122,3 +122,45 @@ describe("startDispute", () => {
     );
   });
 });
+
+describe("resolveDispute", () => {
+  it("refuses a resolution with a single signature", async () => {
+    await expect(
+      contract.resolveDispute(escrowUtxo(3) as never, {
+        toLandlord: true,
+        signers: ["landlord"],
+      }),
+    ).rejects.toThrow(
+      "a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got 1",
+    );
+  });
+
+  it("refuses two signatures from the same party", async () => {
+    await expect(
+      contract.resolveDispute(escrowUtxo(3) as never, {
+        toLandlord: true,
+        signers: ["landlord", "landlord"],
+      }),
+    ).rejects.toThrow(
+      "a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got 1",
+    );
+  });
+
+  it("refuses a recipient that is not one of the two who sign", async () => {
+    await expect(
+      contract.resolveDispute(escrowUtxo(3) as never, {
+        toLandlord: true,
+        signers: ["tenant", "arbiter"],
+      }),
+    ).rejects.toThrow("the party that receives the deposit must be one of the two who sign it");
+  });
+
+  it("refuses an escrow that is not in dispute", async () => {
+    await expect(
+      contract.resolveDispute(escrowUtxo(0) as never, {
+        toLandlord: true,
+        signers: ["landlord", "arbiter"],
+      }),
+    ).rejects.toThrow("the escrow is not in dispute (state: active)");
+  });
+});
