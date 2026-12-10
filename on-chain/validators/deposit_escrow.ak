@@ -52,7 +52,7 @@ use cardano/assets
 use cardano/transaction.{NoDatum, Output, OutputReference, Transaction, placeholder}
 use escrow.{
   Active, Deposit, EscrowDatum, EscrowRedeemer, RefundToTenant,
-  ReleaseToLandlord, StartDispute,
+  ReleaseToLandlord, ResolveDispute, StartDispute,
 }
 use helpers.{mock_output_reference}
 
@@ -73,6 +73,8 @@ validator deposit_escrow {
       // Placeholder: dispute resolution is shared ticket B3's scope.
       // Reject rather than silently letting disputes through unresolved.
       StartDispute -> False
+      // Placeholder: the 2-of-3 quorum lands with ticket B3.
+      ResolveDispute { .. } -> False
     }
   }
 
@@ -281,6 +283,18 @@ test fail_release_to_landlord_when_already_released() fail {
 test fail_start_dispute_is_rejected() fail {
   let datum = test_datum()
   deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), placeholder)
+}
+
+// --- rejection: ResolveDispute is a placeholder until the quorum lands ---
+
+test fail_resolve_dispute_is_rejected() fail {
+  let datum = test_datum()
+  deposit_escrow.spend(
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    placeholder,
+  )
 }
 
 // --- rejection: Deposit is never a valid redeemer to spend an existing UTxO ---

@@ -7,7 +7,8 @@
 //// own ad-hoc shapes. Treat any change to these types as a breaking change
 //// to that contract.
 ////
-//// Version: 1 (ticket B1.1 — initial definition).
+//// Version: 2 (ticket B1.1 — initial definition; ticket B3 — `ResolveDispute`
+//// added as the last constructor, so the existing indices do not move).
 
 use cardano/address.{Address}
 
@@ -82,6 +83,20 @@ pub type EscrowRedeemer {
   /// call it, and how the dispute is later resolved) is **not** implemented
   /// by this module — that is shared ticket B3's responsibility.
   StartDispute
+  /// Resolves a dispute over the escrow, paying the whole deposit to one
+  /// party and ending the escrow.
+  ///
+  /// `to_landlord` selects the recipient: `True` pays the landlord, `False`
+  /// refunds the tenant. Valid only from `InDispute`, and only with a
+  /// two-of-three quorum among the landlord, the tenant and the arbiter —
+  /// the arbiter being a deployment constant of the validator, not a field
+  /// of the datum.
+  ///
+  /// Appended last on purpose: Aiken numbers a custom type's variants by
+  /// declaration order, so adding this one here leaves the indices of
+  /// `Deposit`, `ReleaseToLandlord`, `RefundToTenant` and `StartDispute`
+  /// where they were.
+  ResolveDispute { to_landlord: Bool }
 }
 
 // ----------------------------------- TESTS -------------------------------------
@@ -199,6 +214,7 @@ fn describe_redeemer(redeemer: EscrowRedeemer) -> ByteArray {
     ReleaseToLandlord -> "release_to_landlord"
     RefundToTenant -> "refund_to_tenant"
     StartDispute -> "start_dispute"
+    ResolveDispute { to_landlord } -> if to_landlord { "resolve_to_landlord" } else { "resolve_to_tenant" }
   }
 }
 
@@ -217,3 +233,10 @@ test redeemer_refund_to_tenant_is_matched() {
 test redeemer_start_dispute_is_matched() {
   describe_redeemer(StartDispute) == "start_dispute"
 }
+
+// `ResolveDispute` cannot be *constructed* in this module: Aiken does not
+// bring a field-carrying constructor of a same-module type into scope in an
+// expression, and a self-import would be a module cycle. The exhaustive
+// `when` above is the guard that the variant exists and stays handled --
+// dropping it stops this file compiling -- and the behaviour of the variant
+// is tested from `deposit_escrow.ak`, which imports it.
