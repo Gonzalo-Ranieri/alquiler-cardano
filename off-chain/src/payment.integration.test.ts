@@ -43,16 +43,29 @@ async function confirmed(
   tries = 60,
   ms = 1_000,
 ): Promise<void> {
+  let lastError: unknown;
   for (let i = 0; i < tries; i++) {
     try {
       const utxos = await provider.fetchUTxOs(txHash);
       if (utxos.length > 0) return;
-    } catch {
-      // not indexed yet — keep waiting
+    } catch (err) {
+      lastError = err;
     }
     await wait(ms);
   }
-  throw new Error(`tx ${txHash} was not confirmed on the devnet in time`);
+  throw new Error(
+    `tx ${txHash} was not confirmed on the devnet in time` +
+      (lastError ? `: ${String(lastError)}` : ""),
+  );
+}
+
+function lovelaceOf(
+  utxos: { output: { amount: { unit: string; quantity: string }[] } }[],
+): bigint {
+  return utxos.reduce((sum, utxo) => {
+    const lovelace = utxo.output.amount.find((asset) => asset.unit === "lovelace");
+    return sum + BigInt(lovelace?.quantity ?? "0");
+  }, 0n);
 }
 
 function freshWallet(provider: YaciProvider): MeshWallet {
@@ -105,7 +118,9 @@ function freshWallet(provider: YaciProvider): MeshWallet {
         landlord,
         asset: { policyId: "", assetName: "" },
         amount: 2_000_000n,
-        period: 60_000,
+        // An hour keeps the "not in arrears" assertion independent of how long
+        // the devnet round-trip takes.
+        period: 3_600_000,
         nextDue: now - 1_000,
       };
 
@@ -114,23 +129,32 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       await create.submit();
       await confirmed(provider, create.txHash);
 
-      const initial = await contract.readState(scripts);
+      const initial = await poll(
+        () => contract.readState(scripts),
+        (state) => state !== undefined,
+      );
       expect(initial, "create should produce a state UTxO").toBeDefined();
       expect(initial!.payments).toHaveLength(0);
 
+      const before = lovelaceOf(await provider.fetchAddressUTxOs(landlord));
+      // The payee defaults to the datum's landlord.
       const pay = await contract.registerPayment(initial!.utxo, scripts, {
-        landlord,
         paidAt: now,
       });
       await pay.sign();
       await pay.submit();
       await confirmed(provider, pay.txHash);
 
-      const paid = await contract.readState(scripts);
+      const paid = await poll(
+        () => contract.readState(scripts),
+        (state) => state?.payments.length === 1,
+      );
       expect(paid, "the payment should recreate the state UTxO").toBeDefined();
       expect(paid!.payments).toHaveLength(1);
-      expect(paid!.nextDue).toBe(now - 1_000 + 60_000);
+      expect(paid!.nextDue).toBe(now - 1_000 + terms.period);
       expect(paid!.inArrears).toBe(false);
+      const after = lovelaceOf(await provider.fetchAddressUTxOs(landlord));
+      expect(after - before).toBe(terms.amount);
 
       // A second schedule is already overdue, so it can be flagged.
       const overdueNow = Date.now();
@@ -143,7 +167,10 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       await createOverdue.submit();
       await confirmed(provider, createOverdue.txHash);
 
-      const overdue = await contract.readState(overdueScripts);
+      const overdue = await poll(
+        () => contract.readState(overdueScripts),
+        (state) => state !== undefined,
+      );
       expect(overdue, "the overdue schedule should exist").toBeDefined();
       expect(overdue!.inArrears).toBe(true);
 
@@ -152,7 +179,10 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       await flag.submit();
       await confirmed(provider, flag.txHash);
 
-      const flagged = await contract.readState(overdueScripts);
+      const flagged = await poll(
+        () => contract.readState(overdueScripts),
+        (state) => state?.arrears === true,
+      );
       expect(flagged!.arrears).toBe(true);
     }, 300_000);
   },

@@ -60,12 +60,7 @@ function offlineContract(provider?: unknown): PaymentContract {
 
 function roundTrip(datum: PaymentDatum): PaymentDatum {
   const raw = deserializeDatum(serializeData(encodeDatum(datum)));
-  const decoded = decodeDatum(raw);
-  return {
-    tenant: datum.tenant,
-    landlord: datum.landlord,
-    ...decoded,
-  };
+  return decodeDatum(raw);
 }
 
 function utxoWithToken(scripts: PaymentScripts, cbor: string) {
@@ -85,6 +80,8 @@ function utxoWithToken(scripts: PaymentScripts, cbor: string) {
 describe("Payment datum encoding", () => {
   it("round-trips every field through Plutus data", () => {
     const decoded = roundTrip(DATUM);
+    expect(decoded.tenant).toBe(DATUM.tenant);
+    expect(decoded.landlord).toBe(DATUM.landlord);
     expect(decoded.asset).toEqual(DATUM.asset);
     expect(decoded.amount).toBe(DATUM.amount);
     expect(decoded.period).toBe(DATUM.period);
@@ -109,6 +106,46 @@ describe("Payment datum encoding", () => {
             },
           ],
         },
+      ],
+    });
+  });
+
+  it("encodes a script stake credential", () => {
+    const address = core.serializeAddress(
+      { pubKeyHash: "11".repeat(28), stakeScriptCredentialHash: "33".repeat(28) },
+      0,
+    );
+    const encoded = encodeDatum({ ...DATUM, landlord: address }) as {
+      fields: unknown[];
+    };
+    expect(encoded.fields[1]).toEqual({
+      alternative: 0,
+      fields: [
+        { alternative: 0, fields: ["11".repeat(28)] },
+        {
+          // Some(Inline(Credential.Script(stakeHash)))
+          alternative: 0,
+          fields: [
+            {
+              alternative: 0,
+              fields: [{ alternative: 1, fields: ["33".repeat(28)] }],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("encodes an enterprise address with no stake credential", () => {
+    const address = core.serializeAddress({ pubKeyHash: "11".repeat(28) }, 0);
+    const encoded = encodeDatum({ ...DATUM, landlord: address }) as {
+      fields: unknown[];
+    };
+    expect(encoded.fields[1]).toEqual({
+      alternative: 0,
+      fields: [
+        { alternative: 0, fields: ["11".repeat(28)] },
+        { alternative: 1, fields: [] },
       ],
     });
   });

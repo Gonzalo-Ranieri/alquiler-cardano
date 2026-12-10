@@ -2,16 +2,17 @@ import {
   applyParamsToScript,
   builtinByteString,
   BuiltTx,
+  core,
   deserializeAddress,
   deserializeDatum,
   IFetcher,
+  isHexString,
   ISubmitter,
   mBool,
   mConStr0,
   mConStr1,
   mint,
-  mPubKeyAddress,
-  mScriptAddress,
+  mOutputReference,
   NetworkInput,
   output,
   outputReference,
@@ -87,16 +88,9 @@ export type PaymentScripts = {
   threadNameHex: string;
 };
 
-/** Typed view of a schedule read from chain, without the address fields. */
-export type PaymentState = {
+/** A schedule read from chain: the full datum plus its UTxO and a live view. */
+export type PaymentState = PaymentDatum & {
   utxo: UTxO;
-  asset: PaymentAsset;
-  amount: bigint;
-  period: number;
-  nextDue: number;
-  payments: PaymentRecord[];
-  /** The flag last written by `CheckArrears`. */
-  arrears: boolean;
   /** Whether the next period is already overdue at read time. */
   inArrears: boolean;
 };
@@ -170,8 +164,20 @@ function listOf(data: MeshData): MeshData[] {
 
 function boolOf(data: MeshData): boolean {
   // Aiken encodes Bool as False = tag 0, True = tag 1.
-  if (isConstr(data)) return data.constructor === 1n;
+  if (isConstr(data)) {
+    if (data.constructor === 0n) return false;
+    if (data.constructor === 1n) return true;
+    throw new Error(`Invalid Bool constructor: ${data.constructor}`);
+  }
   throw new Error("Expected a boolean in Plutus data");
+}
+
+function safeInt(value: bigint, field: string): number {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) {
+    throw new Error(`${field} is outside the safe integer range`);
+  }
+  return n;
 }
 
 /** Turn Mesh's decoded datum shape back into TxBuilder input data. */
@@ -188,18 +194,62 @@ function toBuilderData(data: MeshData): Data {
   throw new Error("Unsupported Plutus data");
 }
 
+function credentialData(hash: string, isScript: boolean): Data {
+  // Credential = VerificationKey(tag 0) | Script(tag 1), one hash field.
+  return { alternative: isScript ? 1 : 0, fields: [hash] };
+}
+
 function addressData(address: string): Data {
   // Aiken's Address is { payment_credential, stake_credential:
   // Option<StakeCredential> }, where StakeCredential is Inline(Credential) or
-  // Pointer(...). Mesh's helpers encode exactly that shape for key/script
-  // payment and stake credentials.
+  // Pointer(...). Mesh's mPubKeyAddress/mScriptAddress mishandle a script stake
+  // credential, so encode the shape by hand.
   const decoded = deserializeAddress(address);
-  if (decoded.pubKeyHash) {
-    return mPubKeyAddress(decoded.pubKeyHash, decoded.stakeCredentialHash || undefined);
+  if (decoded.pubKeyHash === "" && decoded.scriptHash === "") {
+    throw new Error(`Unsupported address (no payment credential): ${address}`);
   }
-  return mScriptAddress(
-    decoded.scriptHash,
-    decoded.stakeCredentialHash || decoded.stakeScriptCredentialHash || undefined,
+  const payment = decoded.pubKeyHash
+    ? credentialData(decoded.pubKeyHash, false)
+    : credentialData(decoded.scriptHash, true);
+  const stakeCredential = decoded.stakeCredentialHash
+    ? credentialData(decoded.stakeCredentialHash, false)
+    : decoded.stakeScriptCredentialHash
+      ? credentialData(decoded.stakeScriptCredentialHash, true)
+      : undefined;
+  // Some(Inline(credential)) or None.
+  const stake: Data = stakeCredential
+    ? { alternative: 0, fields: [{ alternative: 0, fields: [stakeCredential] }] }
+    : { alternative: 1, fields: [] };
+  return { alternative: 0, fields: [payment, stake] };
+}
+
+/** Decode an on-chain Address back to bech32 for the given network. */
+function decodeAddress(data: Data, networkId: number): string {
+  const addressFields = (data as { fields: Data[] }).fields;
+  const payment = addressFields[0] as { alternative: number; fields: Data[] };
+  const stake = addressFields[1] as { alternative: number; fields: Data[] };
+  const paymentHash = payment.fields[0] as string;
+  // Some(Inline(Credential(hash))): Option -> StakeCredential -> Credential.
+  const stakeCredential =
+    stake.alternative === 0
+      ? (stake.fields[0] as { alternative: number; fields: Data[] })
+      : undefined;
+  const credential = stakeCredential
+    ? (stakeCredential.fields[0] as { alternative: number; fields: Data[] })
+    : undefined;
+  const stakeKey =
+    credential?.alternative === 0 ? (credential.fields[0] as string) : undefined;
+  const stakeScript =
+    credential?.alternative === 1 ? (credential.fields[0] as string) : undefined;
+  const paymentCredential =
+    payment.alternative === 0 ? { pubKeyHash: paymentHash } : { scriptHash: paymentHash };
+  return core.serializeAddress(
+    {
+      ...paymentCredential,
+      stakeCredentialHash: stakeKey,
+      stakeScriptCredentialHash: stakeScript,
+    },
+    networkId,
   );
 }
 
@@ -217,29 +267,28 @@ export function encodeDatum(datum: PaymentDatum): Data {
   ]);
 }
 
-/** Typed fields decoded from a raw on-chain datum. */
-export type DecodedDatum = Omit<PaymentDatum, "tenant" | "landlord">;
-
-export function decodeDatum(raw: MeshData): DecodedDatum {
+export function decodeDatum(raw: MeshData, networkId = 0): PaymentDatum {
   const fields = fieldsOf(raw);
   if (fields.length !== 8) {
     throw new Error(`PaymentDatum must have 8 fields, got ${fields.length}`);
   }
   const assetFields = fieldsOf(fields[2]!);
   return {
+    tenant: decodeAddress(toBuilderData(fields[0]!), networkId),
+    landlord: decodeAddress(toBuilderData(fields[1]!), networkId),
     asset: {
       policyId: bytesOf(assetFields[0]!),
       assetName: bytesOf(assetFields[1]!),
     },
     amount: intOf(fields[3]!),
-    period: Number(intOf(fields[4]!)),
-    nextDue: Number(intOf(fields[5]!)),
+    period: safeInt(intOf(fields[4]!), "period"),
+    nextDue: safeInt(intOf(fields[5]!), "next_due"),
     payments: listOf(fields[6]!).map((record) => {
       const recordFields = fieldsOf(record);
       return {
-        index: Number(intOf(recordFields[0]!)),
-        due: Number(intOf(recordFields[1]!)),
-        paidAt: Number(intOf(recordFields[2]!)),
+        index: safeInt(intOf(recordFields[0]!), "payment.index"),
+        due: safeInt(intOf(recordFields[1]!), "payment.due"),
+        paidAt: safeInt(intOf(recordFields[2]!), "payment.paid_at"),
         amount: intOf(recordFields[3]!),
       };
     }),
@@ -250,7 +299,7 @@ export function decodeDatum(raw: MeshData): DecodedDatum {
 /** Derive the post-payment datum, preserving the raw address and asset fields. */
 export function nextDatumData(
   raw: MeshData,
-  decoded: DecodedDatum,
+  decoded: PaymentDatum,
   paidAt: number,
 ): Data {
   const fields = fieldsOf(raw);
@@ -288,7 +337,11 @@ export function arrearsDatumData(raw: MeshData): Data {
 }
 
 function valueFor(asset: PaymentAsset, amount: bigint): Record<string, bigint> {
-  if (asset.policyId === "" && asset.assetName === "") return { lovelace: amount };
+  const isLovelace = asset.policyId === "" && asset.assetName === "";
+  if (isLovelace) return { lovelace: amount };
+  if (asset.policyId === "" || asset.assetName === "") {
+    throw new Error("asset must be lovelace (both empty) or a native asset");
+  }
   return { [asset.policyId + asset.assetName]: amount };
 }
 
@@ -298,12 +351,14 @@ export class PaymentContract {
   private readonly provider: PaymentProvider;
   private readonly wallet: TxWallet;
   private readonly builder: TxBuilder;
+  private readonly networkId: number;
   private readonly scheduleCompiledCode: string;
   private readonly paymentCompiledCode: string;
 
   constructor(input: PaymentContractInput) {
     this.provider = input.provider;
     this.wallet = input.wallet;
+    this.networkId = input.network === "mainnet" ? 1 : 0;
     this.builder = new TxBuilder({
       network: input.network,
       provider: input.provider,
@@ -351,9 +406,36 @@ export class PaymentContract {
    * token from the wallet's first UTxO as seed and lock the initial datum.
    * Returns the unsigned transaction and the derived scripts.
    */
+  private validateTerms(terms: PaymentTerms): void {
+    if (deserializeAddress(terms.tenant).pubKeyHash === "") {
+      throw new Error("tenant must be a public-key address");
+    }
+    if (terms.amount <= 0n) throw new Error("amount must be positive");
+    if (!Number.isSafeInteger(terms.period) || terms.period <= 0) {
+      throw new Error("period must be a positive integer (ms)");
+    }
+    if (!Number.isSafeInteger(terms.nextDue)) {
+      throw new Error("nextDue must be a safe integer (POSIX ms)");
+    }
+    const isLovelace = terms.asset.policyId === "" && terms.asset.assetName === "";
+    if (!isLovelace) {
+      if (terms.asset.policyId === "" || terms.asset.assetName === "") {
+        throw new Error("asset must be lovelace (both empty) or a native asset");
+      }
+      if (!isHexString(terms.asset.policyId) || !isHexString(terms.asset.assetName)) {
+        throw new Error("asset policy id and asset name must be hex");
+      }
+    }
+    const extra = terms as PaymentTerms & { payments?: unknown; arrears?: unknown };
+    if (extra.payments !== undefined || extra.arrears !== undefined) {
+      throw new Error("terms must not include payments or arrears");
+    }
+  }
+
   createSchedule = async (
     terms: PaymentTerms,
   ): Promise<{ built: BuiltTx; scripts: PaymentScripts }> => {
+    this.validateTerms(terms);
     const { utxos } = await this.builder.readPayer(this.wallet);
     const seed = utxos[0];
     if (seed === undefined) throw new Error("No UTxOs found in wallet");
@@ -392,11 +474,19 @@ export class PaymentContract {
   registerPayment = async (
     stateUtxo: UTxO,
     scripts: PaymentScripts,
-    options: { landlord: string; paidAt?: number },
+    options: { landlord?: string; paidAt?: number } = {},
   ): Promise<BuiltTx> => {
+    this.assertStateUtxo(stateUtxo, scripts);
     const raw = this.rawDatum(stateUtxo);
-    const decoded = decodeDatum(raw);
+    const decoded = decodeDatum(raw, this.networkId);
+    const landlord = options.landlord ?? decoded.landlord;
+    if (options.landlord !== undefined && landlord !== decoded.landlord) {
+      throw new Error("landlord does not match the schedule datum");
+    }
     const paidAt = options.paidAt ?? Date.now();
+    if (paidAt < decoded.nextDue - decoded.period) {
+      throw new Error("paid_at is before the current period opens");
+    }
 
     return this.builder.build(
       [
@@ -407,8 +497,17 @@ export class PaymentContract {
           label: "state-in",
         }),
         output({
-          address: options.landlord,
+          address: landlord,
           value: valueFor(decoded.asset, decoded.amount),
+          // Tag the rent with this schedule's own reference so a single output
+          // cannot satisfy another schedule with the same terms.
+          datum: {
+            type: "inline",
+            data: mOutputReference(
+              stateUtxo.input.txHash,
+              stateUtxo.input.outputIndex,
+            ),
+          },
           label: "rent",
         }),
         output({
@@ -422,7 +521,7 @@ export class PaymentContract {
         }),
         validity({
           from: paidAt - VALIDITY_SLACK_MS,
-          until: paidAt + TX_VALIDITY_MS,
+          until: Math.max(paidAt, Date.now()) + TX_VALIDITY_MS,
         }),
       ],
       { payer: this.wallet },
@@ -438,9 +537,13 @@ export class PaymentContract {
     scripts: PaymentScripts,
     options: { at?: number } = {},
   ): Promise<BuiltTx> => {
+    this.assertStateUtxo(stateUtxo, scripts);
     const raw = this.rawDatum(stateUtxo);
-    const decoded = decodeDatum(raw);
+    const decoded = decodeDatum(raw, this.networkId);
     const at = options.at ?? Date.now();
+    if (at <= decoded.nextDue) {
+      throw new Error("schedule is not overdue yet");
+    }
     const from = decoded.nextDue + 1;
 
     return this.builder.build(
@@ -466,22 +569,34 @@ export class PaymentContract {
   /** Read the schedule's current state, or `undefined` if none exists yet. */
   readState = async (
     scripts: PaymentScripts,
+    now = Date.now(),
   ): Promise<PaymentState | undefined> => {
     const utxos = await this.provider.fetchAddressUTxOs(scripts.paymentAddress);
-    const utxo = utxos.find((candidate) =>
+    const matches = utxos.filter((candidate) =>
       candidate.output.amount.some(
         (asset) => asset.unit === scripts.threadUnit && BigInt(asset.quantity) === 1n,
       ),
     );
+    if (matches.length > 1) {
+      throw new Error("more than one state UTxO carries the schedule token");
+    }
+    const utxo = matches[0];
     if (utxo === undefined) return undefined;
-
-    const decoded = decodeDatum(this.rawDatum(utxo));
-    return {
-      utxo,
-      ...decoded,
-      inArrears: Date.now() > decoded.nextDue,
-    };
+    const decoded = decodeDatum(this.rawDatum(utxo), this.networkId);
+    return { utxo, ...decoded, inArrears: now > decoded.nextDue };
   };
+
+  private assertStateUtxo(stateUtxo: UTxO, scripts: PaymentScripts): void {
+    if (stateUtxo.output.address !== scripts.paymentAddress) {
+      throw new Error("state UTxO is not at the payment script address");
+    }
+    const carriesToken = stateUtxo.output.amount.some(
+      (asset) => asset.unit === scripts.threadUnit && BigInt(asset.quantity) === 1n,
+    );
+    if (!carriesToken) {
+      throw new Error("state UTxO does not carry the schedule token");
+    }
+  }
 
   private rawDatum(utxo: UTxO): MeshData {
     const cbor = utxo.output.plutusData;

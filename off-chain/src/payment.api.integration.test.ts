@@ -55,16 +55,29 @@ async function confirmed(
   tries = 60,
   ms = 1_000,
 ): Promise<void> {
+  let lastError: unknown;
   for (let i = 0; i < tries; i++) {
     try {
       const utxos = await provider.fetchUTxOs(txHash);
       if (utxos.length > 0) return;
-    } catch {
-      // not indexed yet — keep waiting
+    } catch (err) {
+      lastError = err;
     }
     await wait(ms);
   }
-  throw new Error(`tx ${txHash} was not confirmed on the devnet in time`);
+  throw new Error(
+    `tx ${txHash} was not confirmed on the devnet in time` +
+      (lastError ? `: ${String(lastError)}` : ""),
+  );
+}
+
+function lovelaceOf(
+  utxos: { output: { amount: { unit: string; quantity: string }[] } }[],
+): bigint {
+  return utxos.reduce((sum, utxo) => {
+    const lovelace = utxo.output.amount.find((asset) => asset.unit === "lovelace");
+    return sum + BigInt(lovelace?.quantity ?? "0");
+  }, 0n);
 }
 
 function freshWallet(provider: YaciProvider): MeshWallet {
@@ -173,7 +186,9 @@ async function mintTestAsset(
 
       // 3. Create a lovelace schedule.
       const now = Date.now();
-      const period = 60_000;
+      // An hour keeps the "not in arrears" assertion independent of how long
+      // the devnet round-trip takes.
+      const period = 3_600_000;
       const terms = {
         tenant,
         landlord,
@@ -187,59 +202,64 @@ async function mintTestAsset(
       await create.submit();
       await confirmed(provider, create.txHash);
 
-      const initial = await contract.readState(scripts);
+      const initial = await poll(
+        () => contract.readState(scripts),
+        (state) => state !== undefined,
+      );
       expect(initial, "create should produce a state UTxO").toBeDefined();
       expect(initial!.payments).toHaveLength(0);
       expect(initial!.nextDue).toBe(terms.nextDue);
 
-      // 4. Wrong landlord: the datum's landlord is fixed; paying someone else
-      //    must fail the on-chain payment check.
+      // 4. Wrong landlord: the datum's landlord is authoritative.
       await expect(
         contract.registerPayment(initial!.utxo, scripts, {
           landlord: tenant,
-          paidAt: now,
+          paidAt: Date.now(),
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/landlord does not match/);
 
       // 5. Too early: the period has not opened yet.
       await expect(
         contract.registerPayment(initial!.utxo, scripts, {
-          landlord,
           paidAt: terms.nextDue - period - 1,
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/before the current period/);
 
       // 6. Wrong payer: a funded wallet that does not own the tenant's key
       //    cannot authorise the payment.
       await expect(
         bystanderContract.registerPayment(initial!.utxo, scripts, {
-          landlord,
-          paidAt: now,
+          paidAt: Date.now(),
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/script evaluation failed|Error evaluated/);
 
-      // 7. Not a state UTxO: a wallet UTxO has no inline datum.
+      // 7. Not a state UTxO: a wallet UTxO is not at the payment address.
       const walletUtxo = (await provider.fetchAddressUTxOs(tenant))[0]!;
       await expect(
         contract.registerPayment(walletUtxo, scripts, {
-          landlord,
-          paidAt: now,
+          paidAt: Date.now(),
         }),
-      ).rejects.toThrow(/inline datum/);
+      ).rejects.toThrow(/state UTxO is not at/);
 
       // 8. Happy path: pay, then read the appended receipt.
+      const before = lovelaceOf(await provider.fetchAddressUTxOs(landlord));
+      // The payee defaults to the datum's landlord.
       const pay = await contract.registerPayment(initial!.utxo, scripts, {
-        landlord,
-        paidAt: now,
+        paidAt: Date.now(),
       });
       await pay.sign();
       await pay.submit();
       await confirmed(provider, pay.txHash);
 
-      const paid = await contract.readState(scripts);
+      const paid = await poll(
+        () => contract.readState(scripts),
+        (state) => state?.payments.length === 1,
+      );
       expect(paid!.payments).toHaveLength(1);
       expect(paid!.nextDue).toBe(terms.nextDue + period);
       expect(paid!.inArrears).toBe(false);
+      const after = lovelaceOf(await provider.fetchAddressUTxOs(landlord));
+      expect(after - before).toBe(terms.amount);
 
       // 9. Native asset: mint a token, schedule rent in it, pay it, and check
       //    the landlord actually received the token.
@@ -266,19 +286,25 @@ async function mintTestAsset(
       await nativeCreate.submit();
       await confirmed(provider, nativeCreate.txHash);
 
-      const nativeInitial = await contract.readState(nativeScripts);
+      const nativeInitial = await poll(
+        () => contract.readState(nativeScripts),
+        (state) => state !== undefined,
+      );
       expect(nativeInitial!.asset).toEqual({ policyId, assetName });
 
       const nativePay = await contract.registerPayment(
         nativeInitial!.utxo,
         nativeScripts,
-        { landlord, paidAt: mintAt },
+        { paidAt: Date.now() },
       );
       await nativePay.sign();
       await nativePay.submit();
       await confirmed(provider, nativePay.txHash);
 
-      const nativePaid = await contract.readState(nativeScripts);
+      const nativePaid = await poll(
+        () => contract.readState(nativeScripts),
+        (state) => state?.payments.length === 1,
+      );
       expect(nativePaid!.payments).toHaveLength(1);
       expect(nativePaid!.amount).toBe(10n);
 
@@ -287,7 +313,7 @@ async function mintTestAsset(
         .flatMap((utxo) => utxo.output.amount)
         .filter((asset) => asset.unit === unit)
         .reduce((sum, asset) => sum + BigInt(asset.quantity), 0n);
-      expect(received).toBeGreaterThanOrEqual(10n);
+      expect(received).toBe(10n);
 
       // 10. Arrears: an overdue schedule can be flagged, and the state reads
       //     it back.
@@ -298,7 +324,10 @@ async function mintTestAsset(
       await overdueCreate.submit();
       await confirmed(provider, overdueCreate.txHash);
 
-      const overdue = await contract.readState(overdueScripts);
+      const overdue = await poll(
+        () => contract.readState(overdueScripts),
+        (state) => state !== undefined,
+      );
       expect(overdue!.inArrears).toBe(true);
 
       const flag = await contract.checkArrears(overdue!.utxo, overdueScripts);
@@ -306,7 +335,10 @@ async function mintTestAsset(
       await flag.submit();
       await confirmed(provider, flag.txHash);
 
-      const flagged = await contract.readState(overdueScripts);
+      const flagged = await poll(
+        () => contract.readState(overdueScripts),
+        (state) => state?.arrears === true,
+      );
       expect(flagged!.arrears).toBe(true);
     }, 300_000);
   },
