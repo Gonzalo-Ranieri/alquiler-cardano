@@ -310,3 +310,112 @@ test fail_initial_deposit_same_landlord_and_tenant() {
   let datum = EscrowDatum { ..test_datum(), tenant: test_landlord() }
   !is_valid_initial_deposit(datum, 50_000_000)
 }
+
+// --- rejection: a non-positive deposit amount is never valid, even when it
+// matches the (equally non-positive) locked value ---
+
+test fail_initial_deposit_with_zero_amount() {
+  let datum = EscrowDatum { ..test_datum(), deposit_amount: 0 }
+  !is_valid_initial_deposit(datum, 0)
+}
+
+// --- rejection: a non-positive deadline is never valid ---
+
+test fail_initial_deposit_with_zero_deadline() {
+  let datum = EscrowDatum { ..test_datum(), deadline: 0 }
+  !is_valid_initial_deposit(datum, 50_000_000)
+}
+
+// --- gap (B1.3 audit): RefundToTenant has no test for the Active-state
+// precondition, unlike ReleaseToLandlord's
+// `fail_release_to_landlord_when_already_released` above. A deposit that's
+// already Refunded has nothing left to pay out. ---
+
+test fail_refund_to_tenant_when_already_refunded() fail {
+  let datum = EscrowDatum { ..test_datum(), state: escrow.Refunded }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+// --- gap (B1.3 audit): RefundToTenant has no test for an insufficient
+// payout amount, unlike ReleaseToLandlord's
+// `fail_release_to_landlord_with_insufficient_payout` above. ---
+
+test fail_refund_to_tenant_with_insufficient_payout() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount - 1)],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+// --- gap (B1.3 audit): the tenant's signature is unconditionally required
+// for RefundToTenant (`signed_by(self, datum.tenant)` is a bare `and`
+// operand, not folded into the lease_ended/both_signed branch). The existing
+// rejection test only exercises the "early, no landlord consent" branch —
+// never "lease ended, but the tenant themselves never signed". ---
+
+test fail_refund_to_tenant_after_deadline_without_tenant_signature() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+// --- gap (B1.3 audit): `fail_release_to_landlord_with_insufficient_payout`
+// only exercises a short-changed payout to the *correct* address. A payout
+// of the full amount to the *wrong* address entirely (e.g. back to the
+// tenant) is a distinct scenario the ticket calls out explicitly. ---
+
+test fail_release_to_landlord_paid_to_wrong_address() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+
+// --- gap (B1.3 audit): same as above, for RefundToTenant — full amount
+// paid to the landlord instead of the tenant. ---
+
+test fail_refund_to_tenant_paid_to_wrong_address() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+// --- gap (B1.3 audit): a missing output altogether (as opposed to an
+// insufficient or misdirected one) — e.g. a transaction that burns through
+// signers and validity range correctly but produces no payout output at
+// all. ---
+
+test fail_release_to_landlord_with_no_outputs() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh] }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
