@@ -200,8 +200,17 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       );
       expect(firstLandlordAfter - firstLandlordBefore).toBe(rentAmount);
 
-      // --- 4. Register a second periodic payment, next period ------------
-      const secondPaidAt = afterFirst!.nextDue;
+      // --- 4. Register a second periodic payment, same period ------------
+      // The second payment stays in the *current* period (paid_at is inside
+      // the open window `next_due - period .. next_due`), rather than
+      // jumping to the next period. It cannot be dated to the next period:
+      // the builder derives the tx validity range from `paidAt`
+      // (`[paidAt - slack, paidAt + 2min]`), so a future `paid_at` produces a
+      // validity range that lies entirely ahead of the chain tip, and the
+      // ledger refuses the transaction. Paying twice inside one period is
+      // what the protocol allows (`paid_at >= next_due - period`); the period
+      // advance is driven by the payment count, not by the timestamp.
+      const secondPaidAt = now;
       const secondPay = await payment.registerPayment(afterFirst!.utxo, scripts, {
         paidAt: secondPaidAt,
       });
@@ -214,7 +223,7 @@ function freshWallet(provider: YaciProvider): MeshWallet {
         (state) => state?.payments.length === 2,
       );
       expect(afterSecond!.payments).toHaveLength(2);
-      expect(afterSecond!.nextDue).toBe(secondPaidAt + period);
+      expect(afterSecond!.nextDue).toBe(afterFirst!.nextDue + period);
 
       // --- 5. The escrow is untouched by the payment flow -----------------
       // No release/refund builder exists yet (C1.2 — see this file's header

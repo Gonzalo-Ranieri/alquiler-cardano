@@ -17,6 +17,19 @@ per this audit's own instructions, for a human decision before Phase 3.
 
 ## 1. Full clean build and test run
 
+> **Addendum (2026-12-10, after this audit was merged into `staging`).** The
+> devnet stage that could not run in the audit sandbox **was** re-run on a
+> machine with working devnet access, and it **failed**: the new combined
+> lease test was rejected by the ledger on its second payment. Cause: the test
+> dated that payment to the *next* period, and the builder derives the tx
+> validity range from `paidAt` (`[paidAt - slack, paidAt + 2min]`), so the
+> whole range sat ahead of the chain tip and the ledger refused the
+> transaction. The test — not the validator — was wrong: the protocol allows a
+> payment dated inside the open window (`paid_at >= next_due - period`), and
+> the period advances by the payment count. Fixed on
+> `fix/c3-combined-payment-window`; the on-chain and off-chain suites were
+> green throughout.
+
 From a fresh checkout of the branch:
 
 ```
