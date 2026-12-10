@@ -23,3 +23,6 @@ against: if the code and the spec disagree, one of them is wrong.
 
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.
+- [`escrow.md`](escrow.md): the security-deposit escrow protocol —
+  `EscrowDatum`/`EscrowRedeemer` (ticket B1.1) and the `deposit_escrow`
+  spending validator that enforces create/release/refund (ticket B1.2).
