@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { buildInitialDatum, decodeEscrowDatum, DepositEscrowContract } from "./escrow.js";
 
-// C3.3/B3: unit coverage for the escrow datum codec and the state reader.
+// C3.3/B3: unit coverage for the escrow datum codec, the state reader and the
+// dispute builders' guards.
 //
 // The datum's wire format is pinned here on purpose: `Constr 0 [deposit_amount,
 // landlord, tenant, deadline, state]`, with the state as `Constr 0..3 []` for
@@ -22,6 +23,7 @@ const TENANT = core.serializeAddress(
 );
 const AMOUNT = 50_000_000n;
 const DEADLINE = 1_893_456_000_000n;
+const ARBITER_KEY_HASH = "9".repeat(56);
 
 /** The escrow datum with the given lifecycle state. */
 function datumData(state: number): Data {
@@ -40,6 +42,30 @@ function datumData(state: number): Data {
 function decode(state: number) {
   const raw = deserializeDatum(serializeData(datumData(state)));
   return decodeEscrowDatum(raw, 0);
+}
+
+/** A contract with no chain access: the guards run before anything is read. */
+function offlineContract(provider?: unknown): DepositEscrowContract {
+  return new DepositEscrowContract({
+    provider: (provider ?? undefined) as never,
+    network: "preview",
+    wallet: undefined as never,
+    arbiterKeyHash: ARBITER_KEY_HASH,
+  });
+}
+
+const contract = offlineContract();
+
+/** The escrow UTxO, at the escrow's own address, with the given state. */
+function escrowUtxo(state: number, address?: string) {
+  return {
+    input: { txHash: "aa".repeat(32), outputIndex: 0 },
+    output: {
+      address: address ?? contract.scriptAddress,
+      amount: [{ unit: "lovelace", quantity: "50000000" }],
+      plutusData: serializeData(datumData(state)),
+    },
+  };
 }
 
 describe("escrow datum codec", () => {
@@ -67,13 +93,32 @@ describe("escrow datum codec", () => {
 
 describe("escrow state reader", () => {
   it("returns undefined when there is no escrow on chain", async () => {
-    const provider = { fetchAddressUTxOs: async () => [] };
-    const contract = new DepositEscrowContract({
-      provider: provider as never,
-      network: "preview",
-      wallet: {} as never,
-      arbiterKeyHash: "9".repeat(56),
-    });
-    expect(await contract.readEscrowState()).toBeUndefined();
+    const reader = offlineContract({ fetchAddressUTxOs: async () => [] });
+    expect(await reader.readEscrowState()).toBeUndefined();
+  });
+});
+
+describe("startDispute", () => {
+  it("refuses a UTxO that is not at the escrow's address", async () => {
+    await expect(
+      contract.startDispute(escrowUtxo(0, TENANT) as never, "tenant"),
+    ).rejects.toThrow("the UTxO is not at the deposit_escrow script address");
+  });
+
+  it("refuses a UTxO with no inline datum", async () => {
+    const utxo = escrowUtxo(0);
+    delete (utxo.output as { plutusData?: string }).plutusData;
+    await expect(contract.startDispute(utxo as never, "tenant")).rejects.toThrow(
+      "the escrow UTxO does not carry an inline datum",
+    );
+  });
+
+  it("refuses an escrow that is not active", async () => {
+    await expect(contract.startDispute(escrowUtxo(3) as never, "tenant")).rejects.toThrow(
+      "the escrow is not active (state: in_dispute)",
+    );
+    await expect(contract.startDispute(escrowUtxo(1) as never, "landlord")).rejects.toThrow(
+      "the escrow is not active (state: released)",
+    );
   });
 });

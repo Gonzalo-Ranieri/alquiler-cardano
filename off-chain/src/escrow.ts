@@ -5,12 +5,15 @@ import {
   Data,
   deserializeAddress,
   deserializeDatum,
+  guard,
   IFetcher,
   ISubmitter,
   mConStr0,
+  mConStr3,
   mPubKeyAddress,
   NetworkInput,
   output,
+  spend,
   TxBuilder,
   TxWallet,
   UTxO,
@@ -292,6 +295,83 @@ export class DepositEscrowContract {
       { payer: this.wallet },
     );
   };
+
+  /**
+   * Build the transaction that opens a dispute over the escrow.
+   *
+   * Either the landlord or the tenant may open it: the deposit does not move,
+   * it only leaves bilateral control and enters the two-of-three regime. The
+   * opener is declared as a required signer, so the ledger enforces their
+   * signature.
+   *
+   * Returns the built, UNSIGNED transaction: the caller signs it and submits
+   * it, as `createDeposit` does.
+   */
+  startDispute = async (
+    escrowUtxo: UTxO,
+    openedBy: "landlord" | "tenant",
+  ): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
+    const datum = decodeEscrowDatum(this.rawDatum(escrowUtxo), this.networkId);
+    if (datum.state !== "active") {
+      throw new Error(`the escrow is not active (state: ${datum.state})`);
+    }
+    const opener = openedBy === "landlord" ? datum.landlord : datum.tenant;
+
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: escrowUtxo,
+          script: { code: this.spendCompiledCode, version: LANGUAGE_VERSION },
+          // `StartDispute` is the fourth variant of `EscrowRedeemer`.
+          redeemer: { data: mConStr3([]) },
+          label: "escrow",
+        }),
+        output({
+          address: this.scriptAddress,
+          // The deposit stays exactly where it is.
+          value: escrowUtxo.output.amount,
+          datum: { type: "inline", data: this.disputedDatumData(datum) },
+          label: "escrowDisputed",
+        }),
+        guard.pubKey({ keyHash: this.keyHashOf(opener) }),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  /**
+   * The escrow datum with the state set to `InDispute` and every other field
+   * unchanged — the successor the validator expects.
+   */
+  private disputedDatumData(datum: EscrowDatum): Data {
+    return mConStr0([
+      datum.depositAmount,
+      addressToPlutusData(datum.landlord),
+      addressToPlutusData(datum.tenant),
+      datum.deadline,
+      mConStr3([]), // EscrowState::InDispute
+    ]);
+  }
+
+  /** The payment key hash of a party, which is how it is counted. */
+  private keyHashOf(party: string): string {
+    const { pubKeyHash } = deserializeAddress(party);
+    if (!pubKeyHash) {
+      throw new Error("the landlord/tenant must be a public-key address to be a signatory");
+    }
+    return pubKeyHash;
+  }
+
+  /** The UTxO has to be the escrow's own, carrying its datum. */
+  private assertEscrowUtxo(escrowUtxo: UTxO): void {
+    if (escrowUtxo.output.address !== this.scriptAddress) {
+      throw new Error("the UTxO is not at the deposit_escrow script address");
+    }
+    if (escrowUtxo.output.plutusData === undefined) {
+      throw new Error("the escrow UTxO does not carry an inline datum");
+    }
+  }
 
   /**
    * Find the escrow UTxO produced by a `createDeposit` transaction: the output
