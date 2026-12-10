@@ -140,4 +140,6 @@ Common checks, for every redeemer:
 
 - Validators: `on-chain/` (Aiken).
 - Transactions and state reader: `off-chain/` (MeshJS).
+- Tests: `just test` (Aiken unit tests, off-chain unit tests, and the devnet
+  round-trip when a devnet is available).
 - Compiled validators: `blueprint/plutus.json` (CIP-57 blueprint).
