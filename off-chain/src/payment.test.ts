@@ -242,3 +242,41 @@ describe("Payment state reader", () => {
     await expect(contract.readState(scripts)).resolves.toBeUndefined();
   });
 });
+
+// Staging-integration-audit (test/staging-integration-audit): edge-case sweep
+// over the off-chain builders, mirroring the on-chain sweep in
+// validators/payment.ak and validators/deposit_escrow.ak.
+//
+// escrow.ts's assertValidInitialDeposit rejects landlordAddress ===
+// tenantAddress before it ever builds a create-deposit transaction.
+// PaymentContract's private validateTerms (see payment.ts) checks that the
+// tenant is a pubkey address, that amount/period/nextDue are sane, and that
+// the asset shape is valid — but it never compares `terms.tenant` to
+// `terms.landlord`. This test does not (and cannot, without a devnet) submit
+// a transaction; it shows that validateTerms specifically lets
+// tenant === landlord through by asserting createSchedule fails for an
+// unrelated reason (no real wallet/UTxOs here) rather than the
+// landlord/tenant-identical case being caught up front like the escrow side.
+describe("Payment contract term validation (edge-case sweep)", () => {
+  it.runIf(bundled)(
+    "does not reject a schedule whose tenant and landlord are the same address",
+    async () => {
+      const contract = offlineContract();
+      const sameParty = { ...TERMS, landlord: TERMS.tenant };
+
+      let rejection: unknown;
+      try {
+        await contract.createSchedule(sameParty);
+      } catch (err) {
+        rejection = err;
+      }
+
+      // It DOES eventually fail here — there's no real wallet/UTxOs behind
+      // this offline contract — but not because validateTerms caught
+      // tenant === landlord. The gap is that nothing ever does.
+      expect(rejection).toBeDefined();
+      expect(String(rejection)).not.toMatch(/tenant must be a public-key address/i);
+      expect(String(rejection)).not.toMatch(/landlord/i);
+    },
+  );
+});
