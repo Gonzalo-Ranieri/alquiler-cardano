@@ -43,7 +43,7 @@ pub type Payment {
 /// and is updated (via a new output carrying the next state) by every
 /// transaction that spends it.
 pub type PaymentDatum {
-  /// Tenant address. Must sign every payment it authorises.
+  /// Tenant address. Every payment must spend a UTxO owned by this key.
   tenant: Address,
   /// Landlord address. Receives the rent on every registered payment.
   landlord: Address,

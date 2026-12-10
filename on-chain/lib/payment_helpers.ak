@@ -79,6 +79,23 @@ pub fn other_ref() -> OutputReference {
   }
 }
 
+/// A pubkey input owned by the tenant; spending it is what authorises a
+/// payment on-chain.
+pub fn tenant_input() -> Input {
+  Input {
+    output_reference: OutputReference {
+      transaction_id: #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      output_index: 2,
+    },
+    output: Output {
+      address: tenant(),
+      value: zero,
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
 pub fn state_input(datum: PaymentDatum) -> Input {
   state_input_with_value(state_value(), datum)
 }

@@ -64,7 +64,7 @@ Common checks, for every redeemer:
 
 | Redeemer          | Must hold                                                                 |
 |-------------------|---------------------------------------------------------------------------|
-| `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range; `paid_at >= next_due - period`; the tenant signs; the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
+| `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range; `paid_at >= next_due - period`; the transaction spends at least one UTxO owned by the tenant's key (so the ledger requires the tenant's signature); the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
 | `CheckArrears`    | The transaction's earliest execution time (finite lower bound, plus one when exclusive) is strictly after `next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
 | `StartDispute`    | Always rejected. Placeholder for ticket B3.                               |
 
@@ -82,8 +82,7 @@ Common checks, for every redeemer:
 
 | | |
 |---|---|
-| Inputs  | The state UTxO, plus the tenant's funding UTxOs. |
-| Signers | The tenant. |
+| Inputs  | The state UTxO, plus at least one UTxO owned by the tenant's key (and any other funding). |
 | Outputs | The rent (`amount` of `asset`) to the landlord; the next state UTxO with the appended receipt and `next_due + period`. |
 | Redeemer | `RegisterPayment { paid_at }` (the payment timestamp). |
 
@@ -106,8 +105,9 @@ Common checks, for every redeemer:
    rejected.
 4. **Exact rent.** The landlord receives exactly `amount` of `asset`; a
    different amount or asset fails.
-5. **Tenant authorisation.** Only a transaction signed by the tenant can
-   register a payment.
+5. **Tenant authorisation.** Only a transaction that spends a UTxO owned by
+   the tenant's key can register a payment; the ledger requires the tenant's
+   signature to spend it.
 6. **No early payment.** A payment before `next_due - period` fails. A late
    payment is allowed and is recorded with its actual `paid_at`.
 7. **Immutable terms.** `tenant`, `landlord`, `asset`, `amount`, and `period`

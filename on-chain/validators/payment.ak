@@ -7,11 +7,12 @@
 
 use aiken/collection/dict
 use aiken/collection/list
+use aiken/crypto.{VerificationKeyHash}
 use aiken/interval
 use cardano/address.{Credential}
 use cardano/assets.{PolicyId, zero}
 use cardano/transaction.{
-  InlineDatum, Output, OutputReference, Transaction, ValidityRange,
+  InlineDatum, Input, Output, OutputReference, Transaction, ValidityRange,
 }
 use payment_types.{
   AssetId, CheckArrears, Payment, PaymentDatum, PaymentRedeemer, RegisterPayment,
@@ -20,7 +21,7 @@ use payment_types.{
 use payment_helpers.{
   datum_after_payment, mint_tx, new_datum, other_ref, output_to, rent_output,
   state_input, state_input_with_value, state_output, state_output_at, state_ref,
-  tenant, tenant_vkh, thread_name, thread_policy, time_at, tx,
+  tenant, tenant_input, tenant_vkh, thread_name, thread_policy, time_at, tx,
 }
 
 // --------------------------- MINT POLICY --------------------------------------
@@ -53,7 +54,7 @@ validator payment(thread_policy: PolicyId, thread_name: ByteArray) {
     own_ref: OutputReference,
     tx: Transaction,
   ) {
-    let Transaction { inputs, outputs, extra_signatories, validity_range, .. } = tx
+    let Transaction { inputs, outputs, validity_range, .. } = tx
 
     // The spent UTxO must be the schedule's thread-token-tagged state UTxO.
     expect Some(own_input) =
@@ -96,7 +97,7 @@ validator payment(thread_policy: PolicyId, thread_name: ByteArray) {
         and {
           is_within(validity_range, paid_at),
           paid_at >= datum.next_due - datum.period,
-          list.has(extra_signatories, tenant_vkh),
+          tenant_owns_input(inputs, tenant_vkh),
           paid_to_landlord(outputs, datum) == datum.amount,
           new_datum == expected,
         }
@@ -121,6 +122,18 @@ validator payment(thread_policy: PolicyId, thread_name: ByteArray) {
   else(_) {
     fail
   }
+}
+
+/// Whether some input is locked by the tenant's key. Spending such an input
+/// requires the tenant's signature in the ledger, and unlike checking
+/// `extra_signatories` this is visible to the local evaluator at build time.
+fn tenant_owns_input(inputs: List<Input>, tenant_vkh: VerificationKeyHash) -> Bool {
+  list.any(inputs, fn(input) {
+    when input.output.address.payment_credential is {
+      Credential.VerificationKey(vkh) -> vkh == tenant_vkh
+      _ -> False
+    }
+  })
 }
 
 /// Whether `point` falls inside a finite validity range.
@@ -207,7 +220,7 @@ test success_register_payment() {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -227,7 +240,7 @@ test success_register_late_payment() {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -248,7 +261,7 @@ test success_register_clears_arrears() {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -268,7 +281,7 @@ test fail_register_wrong_amount() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount - 1)],
       [tenant_vkh],
       time_at(paid_at),
@@ -276,7 +289,7 @@ test fail_register_wrong_amount() fail {
   )
 }
 
-test fail_register_without_tenant_signature() fail {
+test fail_register_without_tenant_input() fail {
   let datum = new_datum()
   let paid_at = datum.next_due
   let next = datum_after_payment(datum, paid_at)
@@ -308,7 +321,7 @@ test fail_register_too_early() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -333,7 +346,7 @@ test fail_register_tampered_history() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(tampered), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -353,7 +366,7 @@ test fail_register_wrong_landlord() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), output_to(tenant(), datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -378,7 +391,7 @@ test fail_register_wrong_asset() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(other_asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -397,7 +410,7 @@ test fail_register_without_state_output() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -417,7 +430,7 @@ test fail_register_state_output_wrong_address() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output_at(tenant(), next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -437,7 +450,7 @@ test fail_register_input_without_token() fail {
     RegisterPayment { paid_at },
     state_ref(),
     tx(
-      [state_input_with_value(zero, datum)],
+      [tenant_input(), state_input_with_value(zero, datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
@@ -456,7 +469,7 @@ test success_check_arrears_after_due() {
     Some(raw),
     CheckArrears,
     state_ref(),
-    tx([state_input(datum)], [state_output(next)], [], time_at(paid_at)),
+    tx([tenant_input(), state_input(datum)], [state_output(next)], [], time_at(paid_at)),
   )
 }
 
@@ -471,7 +484,7 @@ test fail_check_arrears_before_due() fail {
     Some(raw),
     CheckArrears,
     state_ref(),
-    tx([state_input(datum)], [state_output(next)], [], time_at(paid_at)),
+    tx([tenant_input(), state_input(datum)], [state_output(next)], [], time_at(paid_at)),
   )
 }
 
@@ -487,10 +500,12 @@ test fail_start_dispute() fail {
     StartDispute,
     state_ref(),
     tx(
-      [state_input(datum)],
+      [tenant_input(), state_input(datum)],
       [state_output(next), rent_output(datum.asset, datum.amount)],
       [tenant_vkh],
       time_at(paid_at),
     ),
   )
 }
+
+
