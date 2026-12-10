@@ -232,9 +232,9 @@ fn validate_refund(datum: EscrowDatum, self: Transaction) -> Bool {
 /// expected to be key-based addresses for this MVP, and there is no
 /// signature to check for a script credential.
 fn signed_by(self: Transaction, party: Address) -> Bool {
-  when party.payment_credential is {
-    VerificationKey(vkh) -> list.has(self.extra_signatories, vkh)
-    _ -> False
+  when party_vkh(party) is {
+    Some(vkh) -> list.has(self.extra_signatories, vkh)
+    None -> False
   }
 }
 

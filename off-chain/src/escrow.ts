@@ -326,8 +326,6 @@ export class DepositEscrowContract {
     if (datum.state !== "active") {
       throw new Error(`the escrow is not active (state: ${datum.state})`);
     }
-    const opener = openedBy === "landlord" ? datum.landlord : datum.tenant;
-
     return this.builder.build(
       [
         spend.plutus({
@@ -344,7 +342,7 @@ export class DepositEscrowContract {
           datum: { type: "inline", data: this.disputedDatumData(datum) },
           label: "escrowDisputed",
         }),
-        guard.pubKey({ keyHash: this.keyHashOf(opener) }),
+        guard.pubKey({ keyHash: this.keyHashOfParty(openedBy, datum) }),
       ],
       { payer: this.wallet },
     );
@@ -365,8 +363,10 @@ export class DepositEscrowContract {
   }
 
   /** The payment key hash of a party, which is how it is counted. */
-  private keyHashOf(party: string): string {
-    const { pubKeyHash } = deserializeAddress(party);
+  private keyHashOfParty(party: DisputeParty, datum: EscrowDatum): string {
+    if (party === "arbiter") return this.arbiterKeyHash;
+    const address = party === "landlord" ? datum.landlord : datum.tenant;
+    const { pubKeyHash } = deserializeAddress(address);
     if (!pubKeyHash) {
       throw new Error("the landlord/tenant must be a public-key address to be a signatory");
     }
@@ -443,12 +443,6 @@ export class DepositEscrowContract {
       );
     }
     return unique;
-  }
-
-  /** The payment key hash of a party: the arbiter's is a deployment constant. */
-  private keyHashOfParty(party: DisputeParty, datum: EscrowDatum): string {
-    if (party === "arbiter") return this.arbiterKeyHash;
-    return this.keyHashOf(party === "landlord" ? datum.landlord : datum.tenant);
   }
 
   /**
