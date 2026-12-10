@@ -875,3 +875,175 @@ the repository. It contains a one-file Aiken policy
 (`list.has(tx.extra_signatories, required)`), two Mesh driver scripts and a
 devnet log. **Nothing in it is committed**; it exists only to produce the
 evidence quoted in §2.3.
+
+---
+
+## Verification (stage 3 — `martin-verify`)
+
+Verified by the **execution agent** on 2026-12-10, against the branch
+`feat/b3-dispute-multisig` at `8bcd81e`, on a **clean checkout** in a
+throwaway worktree (`/tmp/opencode/gate-b3b`). Every gate below was run in
+this session **after the last edit**; nothing is carried over from an earlier
+run.
+
+### Gates (source: this state file's `Gates:` block)
+
+The project has no `.claude/verify.sh`, no `.claude/repos.json` and no
+`.github/workflows` — the commands come from the state file, which took them
+from the root `Justfile` and the component `Justfile`s.
+
+| Gate | Command | Result |
+|---|---|---|
+| build | `just build` | `Summary 0 errors, 0 warnings` · `Bundled 10 validators from blueprint.` · `✓ Build complete` |
+| test | `just test` | `Summary 107 checks, 0 errors, 0 warnings` (Aiken) · `Test Files 9 passed (9)` · `Tests 32 passed (32)` · `✓ All tests passed` — exit 0 |
+| lint | `just -f on-chain/Justfile test` (aiken check) | `Summary 107 checks, 0 errors, 0 warnings` |
+| coverage | — | **SKIPPED**: the repo has no coverage script and `@vitest/coverage-v8` is not installed (`MISSING DEPENDENCY`). Nothing to report. |
+
+The test gate ran against a **real ephemeral Yaci devnet**, not a skip: the
+run shows the indexer serving the chain and all four integration suites
+exercising it (`payment.api`, `lease.combined`, `dispute`, `escrow`,
+`payment`, `contract`).
+
+### Evidence / curls
+
+The dispute flow was driven against a **persistent** Yaci devnet (the same
+`just -f devnet/Justfile dev` the team uses) and read back through the
+indexer's Blockfrost-compatible API. The driver script lived in the throwaway
+worktree and was deleted afterwards; nothing of it is committed.
+
+Addresses and hashes from that run:
+
+```
+escrow script address : addr_test1wpupjculy8r2v3errv5exu3wtrcfp5p925luhnewj8yyzwqcqj6kx
+tenant                : addr_test1qpw5l2g9cdlfha9229vz2rptqyvgktm5lwv97qnwcak7zdl2503uav4hepl5u3vev3e6h2d5cq5k652q4jlk2jpadymscr0sw3
+landlord              : addr_test1qztlncz45dahw9seff0tczxm8gdmhpq55xdu9an8a0uadesynsdlgxn90td3c0cuen2vjs0hyl4qug5tar9xgnz5ssfquxg7uf
+arbiter               : addr_test1qpxxh3nnwtsvzkl33tqmc252q5pan0ewzkmd3wf9ccdshjva4czwl4rmxzx3cgnt8s573nneqe7jyz4gvgcldcca54hqrnfcy5
+arbiter key hash      : 4c6bc67372e0c15bf18ac1bc2a8a0503d9bf2e15b6d8b925c61b0bc9
+landlord key hash     : 97f9e055a37b7716194a5ebc08db3a1bbb8414a19bc2f667ebf9d6e6
+tenant key hash       : 5d4fa905c37e9bf4aa5158250c2b01188b2f74fb985f026ec76de137
+```
+
+**1. The dispute transaction — the deposit does not move.**
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" \
+  "http://localhost:8080/api/v1/txs/e23ddad4f27423c527c9c5addb1b16f41fa1bf4da32a522df0d38cc1ce5edb0f"
+```
+Observed: `HTTP 200`, `block_height: 49`, `invalid: false`. Its first output is
+the escrow's own script address, carrying `lovelace=50000000` — the same
+amount the tenant locked — with the inline datum decoded as:
+
+```
+fields = 5 | deposit_amount = 50000000 | landlord = 97f9e055... | tenant = 5d4fa905...
+         | deadline = 1893456000000 | state = Constr 3  (3 = InDispute)
+```
+
+**2. The resolution transaction — two signatures, and the whole deposit moves.**
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" \
+  "http://localhost:8080/api/v1/txs/f25a11c044d70ddf7cc6f405de594cdb41dbbabd777ef90ef275dddd5ed312d9"
+```
+Observed: `HTTP 200`, `block_height: 50`, `invalid: false`, two outputs:
+
+```
+addr_test1qztlncz45...  lovelace=50000000      <- the landlord, the whole deposit
+addr_test1qpw5l2g9cd...  lovelace=9949211903    <- the tenant's change
+```
+
+The transaction body declared **exactly two** required signers — the landlord's
+and the arbiter's key hash. The tenant signed as the fee payer and is **not**
+among them: the quorum counts the declared signers, not everybody who signed.
+
+**3. The escrow is over.**
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" \
+  "http://localhost:8080/api/v1/addresses/addr_test1wpupjculy8r2v3errv5exu3wtrcfp5p925luhnewj8yyzwqcqj6kx/utxos"
+```
+Observed: `HTTP 200`, **0 UTxOs** at the escrow's address.
+
+**4. The landlord got the money.**
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" \
+  "http://localhost:8080/api/v1/addresses/addr_test1qztlncz45dahw9seff0tczxm8gdmhpq55xdu9an8a0uadesynsdlgxn90td3c0cuen2vjs0hyl4qug5tar9xgnz5ssfquxg7uf/utxos"
+```
+Observed: `HTTP 200`, 1 UTxO, `lovelace total: 50000000`, from the resolution
+tx `f25a11c044...`.
+
+### Gate B — the laziness pass (sole owner: this stage)
+
+`ponytail-review` over the full diff `origin/staging..8bcd81e`:
+
+```
+LAZINESS GATE
+  cut: off-chain/src/escrow.ts:L367-374   # keyHashOf duplicated keyHashOfParty; startDispute's
+                                           # opener is already a party name -> one helper
+  cut: on-chain/validators/deposit_escrow.ak:L234-239
+                                           # signed_by and party_vkh both read
+                                           # party.payment_credential -> one helper
+  uncut: 0
+  deferred from stage 1: 0
+net: -10 lines possible
+```
+
+Both cuts were **applied** before stage 4 (`8bcd81e`, "refactor: cut the
+duplication the laziness gate found"); neither changes behaviour, and the
+gates were re-run afterwards. `cut` was 2, so `karpathy-guidelines` and
+`code-simplifier` were **not** run — the rule fires only above 3.
+
+### Re-check of the diagnosis (stage 1's problems and deferrals)
+
+- The plan's own risks are all accounted for: R1 (a missing guard made the
+  build fail opaquely) — the builder declares the signers, and the local
+  evaluation passes; R2 (the escrow address changes) — it changed, and the
+  deployed value still has to be recorded by D3b; R3 (the arbiter diverging
+  between on-chain and off-chain) — **structurally impossible now**: the same
+  `arbiterKeyHash` string feeds both the script parameter and the guard;
+  R4 (the arbiter replacing the counterparty) — implemented as designed and
+  stated as invariant 9 in `spec/dispute.md`; R5 (C1.2 has the same
+  `extra_signatories` problem) — Gonzalo's C1.2 uses `guard.pubKey` correctly
+  (checked); R6/R7/R8/R9 — unchanged and still deferred; R10 (the two address
+  encoders) — resolved beyond the plan: one codec in `plutus-data.ts`.
+- **No deferred pattern was built anyway**: the payment schedule's
+  `StartDispute` is still rejected (`payment.ak`), there is no split
+  resolution, no script arbiter, no per-lease arbiter, no damages oracle, and
+  no frontend.
+
+### Honest report
+
+```
+VERIFIED:     build  — just build → 0 errors, 0 warnings, 10 validators, ✓ Build complete
+VERIFIED:     test   — just test → 107 Aiken checks, 9 test files / 32 tests, ✓ All tests passed
+VERIFIED:     lint   — just -f on-chain/Justfile test → 107 checks, 0 errors, 0 warnings
+VERIFIED:     flow   — the dispute exercised on a real devnet: deposit locked, dispute opened
+                        (value and parties unchanged, state = InDispute), resolved with exactly
+                        two required signers, the whole deposit paid to the landlord, the escrow
+                        address left empty. Read back through the indexer API (curl above).
+VERIFIED:     diff-hash — 8bcd81ea24f5d3293e0474dd8e32863cb8080552
+NOT VERIFIED: preprod (D3a) — nothing is deployed on a public network, so no tx was
+                        exercised against preprod. The devnet is the strongest signal available.
+NOT VERIFIED: coverage — no coverage tooling exists in this repo (see SKIPPED).
+NOT VERIFIED: the manual checklist below — Juan has not run it yet.
+SKIPPED:      coverage — no coverage script, @vitest/coverage-v8 not installed.
+LAZINESS-B:   cut 2 / uncut 0 — both applied (-10 lines); karpathy-guidelines and
+              code-simplifier not run (cut <= 3).
+DIFF-HASH:    8bcd81ea24f5d3293e0474dd8e32863cb8080552
+```
+
+### Manual checklist (for Juan)
+
+```
+MANUAL TEST — please run this yourself:
+  1. cd /tmp/opencode/lane-b && export PATH="$HOME/.aiken/bin:$PATH"
+  2. just -f devnet/Justfile dev      # wait until "Indexer serving the chain"
+  3. cd off-chain && npm install --no-fund --no-audit --loglevel=error
+  4. INDEXER_URL=http://localhost:8080/api/v1/ YACI_ADMIN_URL=http://localhost:10000 \
+       npx vitest run src/dispute.integration.test.ts
+     Expected: "Test Files 1 passed (1)" and "Tests 2 passed (2)" — the first test opens a
+     dispute and resolves it 2-of-3, the second refuses a single signature.
+  5. cd .. && just -f devnet/Justfile clean
+```
+
+`manual LGTM: pending` — Juan has not confirmed the checklist yet.
