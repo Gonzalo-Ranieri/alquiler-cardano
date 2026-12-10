@@ -9,6 +9,10 @@
 
 use cardano/address.{Address}
 
+/// Longest validity window a payment may carry. Bounds how far `paid_at` can
+/// be back- or post-dated relative to execution.
+pub const max_window_ms = 600_000
+
 /// Identifier of the native asset used to pay rent.
 ///
 /// Lovelace is represented by the empty policy id and the empty asset name,

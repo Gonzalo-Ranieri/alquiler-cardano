@@ -65,6 +65,16 @@ pub fn state_value() -> Assets {
   from_asset(thread_policy, thread_name, 1)
 }
 
+/// The state value plus an unrelated token, to prove value preservation.
+pub fn state_value_with_extra() -> Assets {
+  from_asset(thread_policy, thread_name, 1)
+    |> assets.add(
+      #"77777777777777777777777777777777777777777777777777777777",
+      "EXTRA",
+      5,
+    )
+}
+
 pub fn state_ref() -> OutputReference {
   OutputReference {
     transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -135,7 +145,14 @@ pub fn output_to(to: Address, asset: AssetId, amount: Int) -> Output {
 }
 
 pub fn rent_output(asset: AssetId, amount: Int) -> Output {
-  output_to(landlord(), asset, amount)
+  Output {
+    address: landlord(),
+    value: from_asset(asset.policy_id, asset.asset_name, amount),
+    // The rent output is tagged with the schedule's own reference so one
+    // payment cannot satisfy two schedules.
+    datum: InlineDatum(state_ref()),
+    reference_script: None,
+  }
 }
 
 pub fn tx(
@@ -153,8 +170,14 @@ pub fn tx(
   }
 }
 
-/// A transaction that spends `seed` and mints `amount` of `thread_name`.
-pub fn mint_tx(seed: OutputReference, policy_id: PolicyId, amount: Int) -> Transaction {
+/// A transaction that spends `seed`, mints `amount` of `thread_name` and
+/// locks the initial state UTxO with `datum`.
+pub fn mint_tx(
+  seed: OutputReference,
+  policy_id: PolicyId,
+  amount: Int,
+  datum: PaymentDatum,
+) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [
@@ -168,13 +191,39 @@ pub fn mint_tx(seed: OutputReference, policy_id: PolicyId, amount: Int) -> Trans
         },
       },
     ],
+    outputs: [state_output(datum)],
     mint: from_asset(policy_id, thread_name, amount),
+  }
+}
+
+/// A transaction that spends `seed` and mints the token but creates no state
+/// UTxO, used to prove the mint policy rejects it.
+pub fn mint_tx_without_state(seed: OutputReference, policy_id: PolicyId) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: seed,
+        output: Output {
+          address: tenant(),
+          value: zero,
+          datum: NoDatum,
+          reference_script: None,
+        },
+      },
+    ],
+    mint: from_asset(policy_id, thread_name, 1),
   }
 }
 
 /// A validity range that starts at `paid_at` and is inclusive on both ends.
 pub fn time_at(paid_at: Int) -> Interval {
   between(paid_at, paid_at + 1_000)
+}
+
+/// A validity range with explicit bounds, for width tests.
+pub fn time_between(lower: Int, upper: Int) -> Interval {
+  between(lower, upper)
 }
 
 /// The expected datum after one payment for `datum`'s current period.

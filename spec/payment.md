@@ -44,7 +44,11 @@ Redeemer: unused.
 
 Rule: in the transaction, `seed_utxo` is among the inputs and exactly `+1` of
 `thread_name` is minted under this policy. Because a UTxO can be spent only
-once, at most one schedule token exists per seed.
+once, at most one schedule token exists per seed. The mint must also produce
+exactly one output carrying the token, with an inline `PaymentDatum` whose
+`amount > 0`, `period > 0`, `payments` is empty, `arrears` is `False`, and
+`tenant` is a public-key address. A script tenant could never authorise a
+payment, so it is rejected at creation.
 
 ### `payment` (spending validator)
 
@@ -61,10 +65,13 @@ Common checks, for every redeemer:
 1. The spent UTxO carries exactly one schedule token.
 2. Exactly one output carries exactly one schedule token, and it sits at the
    same script address as the spent UTxO. That output is the next state UTxO.
+3. The state output's value covers the spent value: no lovelace or token may
+   leave the state UTxO. `CheckArrears` is permissionless, so this prevents a
+   caller from draining it.
 
 | Redeemer          | Must hold                                                                 |
 |-------------------|---------------------------------------------------------------------------|
-| `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range; `paid_at >= next_due - period`; the transaction spends at least one UTxO owned by the tenant's key (so the ledger requires the tenant's signature); the outputs pay exactly `amount` of `asset` to `landlord` (split across outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
+| `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range, which is at most 10 minutes wide; `paid_at >= next_due - period`; the transaction spends at least one UTxO owned by the tenant's key (so the ledger requires the tenant's signature); the outputs tagged with the schedule's own reference (the spent state `OutputReference`) pay exactly `amount` of `asset` to `landlord` (split across tagged outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
 | `CheckArrears`    | The transaction's earliest execution time (finite lower bound, plus one when exclusive) is strictly after `next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
 | `StartDispute`    | Always rejected. Placeholder for ticket B3.                               |
 
@@ -83,7 +90,7 @@ Common checks, for every redeemer:
 | | |
 |---|---|
 | Inputs  | The state UTxO, plus at least one UTxO owned by the tenant's key (and any other funding). |
-| Outputs | The rent (`amount` of `asset`) to the landlord; the next state UTxO with the appended receipt and `next_due + period`. |
+| Outputs | The rent (`amount` of `asset`) to the landlord, tagged with the state's `OutputReference` as an inline datum; the next state UTxO with the appended receipt and `next_due + period`. |
 | Redeemer | `RegisterPayment { paid_at }` (the payment timestamp). |
 
 ### Check arrears
@@ -112,6 +119,14 @@ Common checks, for every redeemer:
    payment is allowed and is recorded with its actual `paid_at`.
 7. **Immutable terms.** `tenant`, `landlord`, `asset`, `amount`, and `period`
    cannot change while the schedule is being paid.
+8. **State value preserved.** The successor state UTxO holds at least the
+   value of the spent one; no ADA or token can leave it on a transition.
+9. **Schedule-scoped rent.** Rent outputs carry the schedule's own reference as
+   an inline datum, so one output cannot satisfy two schedules with the same
+   landlord, asset and amount.
+10. **Sane creation.** The mint policy rejects a schedule that could never be
+    paid (non-positive amount or period, a script tenant, a pre-filled history
+    or an arrears flag).
 
 ## Out of scope
 
