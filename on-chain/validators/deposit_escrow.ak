@@ -419,3 +419,258 @@ test fail_release_to_landlord_with_no_outputs() fail {
     Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh] }
   deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
+
+// ===================== STAGING INTEGRATION AUDIT (test/staging-integration-audit) =====================
+//
+// Confirmed double-satisfaction vulnerability, flagged as a risk during the
+// B1.3 audit (PR #3, commit fadd487) but never closed. `paid_to` (above) sums
+// every output in the *whole transaction* that is addressed to `party`; it has
+// no binding to `_own_ref` (the specific escrow UTxO being spent — note the
+// leading underscore in the `spend` handler's parameter list above: it is
+// declared but never read). Cardano lets one transaction spend several UTxOs
+// — including several different `deposit_escrow` UTxOs — at once, invoking
+// this validator once per spent input but sharing one `self: Transaction`
+// (and therefore one set of `outputs`) across every call. So a single payout
+// output to a landlord is counted in full by *every* `ReleaseToLandlord` call
+// in that transaction, not divided or reserved per escrow.
+//
+// Contrast with the payment validator (`validators/payment.ak`,
+// `paid_to_landlord`), which ties every payout to `own_ref` via an inline-datum
+// tag for exactly this reason (see its doc comment and
+// `spec/payment.md` invariant 9, "Schedule-scoped rent"). `spec/escrow.md` has
+// no equivalent invariant, and nothing here enforces one.
+//
+// The two tests below construct one transaction that spends two distinct
+// escrow UTxOs (two different leases) for the same landlord, with only ONE
+// payout output, and call `deposit_escrow.spend` once per escrow against that
+// shared transaction — exactly how the ledger would invoke this script twice
+// in one real transaction. Both calls currently return `True`, i.e. the
+// validator approves both "releases" even though the landlord was paid once,
+// not twice. This is not a contrived input: `ReleaseToLandlord` and
+// `RefundToTenant` are driven entirely by `self.outputs` and `self
+// .extra_signatories`, both transaction-wide, so nothing available to either
+// `validate_release` or `validate_refund` can tell the two calls apart.
+//
+// A live Yaci devnet could not be brought up in the audit sandbox (no Docker
+// daemon; `yaci-devkit`'s own JVM process fails to fetch the `cardano-node`
+// binary over TLS from this network). These tests instead invoke the actual
+// compiled validator entry point directly — the same function the ledger
+// calls per spent input — which is the concrete, executable proof the audit
+// ticket asked for, short of a full submitted devnet transaction.
+
+/// Two escrows, same landlord, same deposit amount: a single output for
+/// exactly one `deposit_amount` is accepted as the payout for BOTH escrows.
+/// The landlord should receive `deposit_amount` per escrow (two payouts,
+/// 100,000,000 total); the validator is satisfied having paid out only
+/// 50,000,000 once.
+test double_satisfaction_two_escrows_same_landlord_equal_amounts() {
+  let datum_a = test_datum()
+  let datum_b = EscrowDatum { ..test_datum(), deadline: test_datum().deadline + 1 }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      outputs: [payout_output(datum_a.landlord, datum_a.deposit_amount)],
+    }
+  let escrow_a_approved =
+    deposit_escrow.spend(Some(datum_a), ReleaseToLandlord, mock_output_reference(0), tx)
+  let escrow_b_approved =
+    deposit_escrow.spend(Some(datum_b), ReleaseToLandlord, mock_output_reference(1), tx)
+  // BUG: both calls approve the release from the same single output.
+  and { escrow_a_approved, escrow_b_approved }
+}
+
+/// Same shape, but the two leases have different deposit amounts and the
+/// single output only covers the larger one — i.e. the landlord is short by
+/// the smaller escrow's full `deposit_amount`, not merely "paid once instead
+/// of twice". Demonstrates the hole isn't an artifact of equal amounts: any
+/// output at least as large as the *larger* `deposit_amount` lets an
+/// attacker drain an unlimited number of same-landlord escrows from one
+/// payout, as long as each individual `deposit_amount` fits under it.
+test double_satisfaction_two_escrows_same_landlord_unequal_amounts() {
+  let datum_big = EscrowDatum { ..test_datum(), deposit_amount: 50_000_000 }
+  let datum_small = EscrowDatum { ..test_datum(), deposit_amount: 1_000_000, deadline: test_datum().deadline + 1 }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      // Only the bigger escrow's own payout is actually present.
+      outputs: [payout_output(datum_big.landlord, datum_big.deposit_amount)],
+    }
+  let big_approved =
+    deposit_escrow.spend(Some(datum_big), ReleaseToLandlord, mock_output_reference(0), tx)
+  let small_approved =
+    deposit_escrow.spend(Some(datum_small), ReleaseToLandlord, mock_output_reference(1), tx)
+  // BUG: the small escrow is approved even though not one lovelace of its
+  // own deposit was ever paid out — the big escrow's payout is reused.
+  and { big_approved, small_approved }
+}
+
+/// The same hole on the `RefundToTenant` side: two leases for the same
+/// tenant (past their respective deadlines, so each qualifies unilaterally),
+/// one refund output, both calls approved.
+test double_satisfaction_two_escrows_same_tenant_refund() {
+  let datum_a = test_datum()
+  let datum_b = EscrowDatum { ..test_datum(), deadline: test_datum().deadline + 1 }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum_a.tenant, datum_a.deposit_amount)],
+      validity_range: interval.after(datum_b.deadline + 1),
+    }
+  let escrow_a_approved =
+    deposit_escrow.spend(Some(datum_a), RefundToTenant, mock_output_reference(0), tx)
+  let escrow_b_approved =
+    deposit_escrow.spend(Some(datum_b), RefundToTenant, mock_output_reference(1), tx)
+  // BUG: both calls approve the refund from the same single output.
+  and { escrow_a_approved, escrow_b_approved }
+}
+
+// --- edge-case sweep: zero / non-positive deposit_amount at spend time -----
+//
+// `is_valid_initial_deposit` requires `deposit_amount > 0`, but — per this
+// module's own "Why `Deposit` is not a spend check" design — nothing in the
+// `spend` handler enforces that check. A create-deposit transaction that
+// doesn't go through `off-chain/src/escrow.ts`'s `assertValidInitialDeposit`
+// (a different/buggy client, or a hand-built transaction) can lock any
+// `EscrowDatum` shape at the script address, including `deposit_amount <= 0`.
+// `validate_release`/`validate_refund` only ever check
+// `paid_to(...) >= datum.deposit_amount`, which is trivially true for an
+// empty or near-empty payout once `deposit_amount` is zero or negative.
+
+/// A zero-amount escrow releases to the landlord with NO payout output at
+/// all, and both signatures are still all that's required.
+test zero_amount_release_needs_no_payout() {
+  let datum = EscrowDatum { ..test_datum(), deposit_amount: 0 }
+  let tx =
+    Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh], outputs: [] }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+
+/// Same hole, `RefundToTenant` side, after the deadline.
+test zero_amount_refund_needs_no_payout() {
+  let datum = EscrowDatum { ..test_datum(), deposit_amount: 0 }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+/// A negative `deposit_amount` is worse still: `paid_to(...) >= negative` is
+/// always true, so the check is satisfied even with a payout smaller than
+/// what any honestly-created escrow of this shape would ever require.
+test negative_amount_release_needs_no_payout() {
+  let datum = EscrowDatum { ..test_datum(), deposit_amount: -5_000_000 }
+  let tx =
+    Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh], outputs: [] }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+
+// --- edge-case sweep: landlord and tenant are the same key -----------------
+//
+// `is_valid_initial_deposit` requires `landlord != tenant`, but again that
+// check is off-chain-only (see above). `signed_by` only checks whether a
+// `VerificationKeyHash` is present in `extra_signatories`; if `landlord` and
+// `tenant` carry the same key hash, `signed_by(self, datum.landlord)` and
+// `signed_by(self, datum.tenant)` are the exact same lookup. The "mutual
+// consent" design intent (two independent parties must agree) collapses to
+// one party's signature.
+
+test identical_landlord_and_tenant_release_needs_one_signature() {
+  let datum = EscrowDatum { ..test_datum(), tenant: test_landlord() }
+  let tx =
+    Transaction {
+      ..placeholder,
+      // Only ONE signature on the transaction — the shared key.
+      extra_signatories: [landlord_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+
+// --- edge-case sweep: deadline exactly at the validity-range boundary ------
+//
+// Existing coverage only exercises `RefundToTenant`'s "lease ended" branch
+// strictly after (`deadline + 1`) or strictly before (`deadline - 1`) the
+// deadline. This closes the gap at the boundary itself: a validity range
+// that starts exactly AT `datum.deadline` (not one tick after it).
+
+test refund_lease_ended_boundary_validity_starts_at_deadline() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+      // Starts AT the deadline, not after it.
+      validity_range: interval.after(datum.deadline),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+// Actual result: `interval.is_entirely_after` is a strict comparison, so a
+// validity range starting exactly at `deadline` is NOT considered "entirely
+// after" it — this call correctly FAILS (the `fail` annotation above holds).
+// The boundary is therefore exactly where the spec implies it should be
+// ("entirely after `datum.deadline`"); this test exists to pin that down
+// with a concrete case rather than leave it to inference from the two
+// existing off-by-one tests.
+
+// --- edge-case sweep: InDispute is a dead end for both terminal actions ----
+//
+// Existing tests cover `ReleaseToLandlord` from `Released` and
+// `RefundToTenant` from `Refunded`. Neither covers the third non-`Active`
+// state, `InDispute` — reachable once `StartDispute` exists (ticket B3) but
+// already representable in `EscrowDatum` today.
+
+test fail_release_to_landlord_when_in_dispute() fail {
+  let datum = EscrowDatum { ..test_datum(), state: escrow.InDispute }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+
+test fail_refund_to_tenant_when_in_dispute() fail {
+  let datum = EscrowDatum { ..test_datum(), state: escrow.InDispute }
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [tenant_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+      validity_range: interval.after(datum.deadline + 1),
+    }
+  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+}
+
+// --- edge-case sweep: an extra, unrelated output alongside the payout -----
+//
+// Sanity check (expected to pass, and does): `paid_to` sums every output
+// addressed to `party`, so an extra output to some third address, alongside
+// a correct and sufficient payout, does not block a legitimate release.
+
+test success_release_to_landlord_with_extra_unrelated_output() {
+  let datum = test_datum()
+  let bystander =
+    address.from_verification_key(
+      #"99999999999999999999999999999999999999999999999999999999",
+    )
+  let tx =
+    Transaction {
+      ..placeholder,
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      outputs: [
+        payout_output(bystander, 1_000_000),
+        payout_output(datum.landlord, datum.deposit_amount),
+      ],
+    }
+  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+}
+// ===================== END STAGING INTEGRATION AUDIT =====================

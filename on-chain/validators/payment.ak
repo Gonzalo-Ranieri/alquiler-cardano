@@ -940,4 +940,123 @@ test success_check_arrears_without_tenant_input() {
   )
 }
 
+// ===================== STAGING INTEGRATION AUDIT (test/staging-integration-audit) =====================
+//
+// Edge-case sweep (see the escrow side of this audit, in
+// `validators/deposit_escrow.ak`, for the matching sweep over there — this
+// section covers the same categories of untested boundary where they apply
+// to this validator instead).
+
+// --- tenant and landlord are the same key ----------------------------------
+//
+// `deposit_escrow.ak`'s `is_valid_initial_deposit` rejects `landlord ==
+// tenant` (off-chain-only, see that module). `payment_schedule.mint` has no
+// equivalent check anywhere — `datum.tenant`/`datum.landlord` are never
+// compared to each other, only `datum.tenant` is checked to be a pubkey
+// address. A schedule minted with `tenant == landlord` is accepted today.
+// This mirrors the off-chain asymmetry: `escrow.ts`'s `assertValidInitialDeposit`
+// checks `landlordAddress !== tenantAddress` before building a create-deposit
+// transaction; `payment.ts`'s `validateTerms` has no equivalent check before
+// building a create-schedule transaction.
+test identical_tenant_and_landlord_mint_succeeds() {
+  let seed = state_ref()
+  let base = new_datum()
+  let datum = PaymentDatum { ..base, landlord: tenant() }
+  payment_schedule.mint(
+    thread_name,
+    seed,
+    "",
+    thread_policy,
+    mint_tx(seed, thread_policy, 1, datum),
+  )
+}
+
+// --- validity-range width exactly at the max_window_ms boundary ------------
+//
+// `fail_register_wide_validity` only exercises a width far over the limit
+// (40 minutes vs. a 10-minute `max_window_ms`). Neither the exact boundary
+// (`upper - lower == max_window_ms`, which `is_narrow`'s `<=` should accept)
+// nor one millisecond past it had a test.
+
+test success_register_validity_exactly_at_max_window() {
+  let datum = new_datum()
+  let paid_at = datum.next_due
+  let next = datum_after_payment(datum, paid_at)
+  let raw: Data = datum
+  payment.spend(
+    thread_policy,
+    thread_name,
+    Some(raw),
+    RegisterPayment { paid_at },
+    state_ref(),
+    tx(
+      [tenant_input(), state_input(datum)],
+      [state_output(next), rent_output(datum.asset, datum.amount)],
+      [tenant_vkh],
+      // Width is exactly `max_window_ms` (10 minutes), paid_at sits at the
+      // lower edge: `is_narrow` uses `<=`, so this is the widest window that
+      // should still be accepted.
+      time_between(paid_at, paid_at + max_window_ms),
+    ),
+  )
+}
+
+test fail_register_validity_one_ms_over_max_window() fail {
+  let datum = new_datum()
+  let paid_at = datum.next_due
+  let next = datum_after_payment(datum, paid_at)
+  let raw: Data = datum
+  payment.spend(
+    thread_policy,
+    thread_name,
+    Some(raw),
+    RegisterPayment { paid_at },
+    state_ref(),
+    tx(
+      [tenant_input(), state_input(datum)],
+      [state_output(next), rent_output(datum.asset, datum.amount)],
+      [tenant_vkh],
+      // One millisecond past the boundary — should now be rejected.
+      time_between(paid_at, paid_at + max_window_ms + 1),
+    ),
+  )
+}
+
+// --- an extra, unrelated output alongside the tagged rent payout -----------
+//
+// Sanity check (expected to pass, and does): `paid_to_landlord` only sums
+// outputs addressed to `datum.landlord` AND tagged with this schedule's own
+// reference, so an extra output to some third, unrelated address does not
+// block an otherwise-valid payment.
+
+test success_register_payment_with_extra_unrelated_output() {
+  let datum = new_datum()
+  let paid_at = datum.next_due
+  let next = datum_after_payment(datum, paid_at)
+  let raw: Data = datum
+  let bystander =
+    address.from_verification_key(
+      #"99999999999999999999999999999999999999999999999999999999",
+    )
+  let lovelace = AssetId { policy_id: "", asset_name: "" }
+  payment.spend(
+    thread_policy,
+    thread_name,
+    Some(raw),
+    RegisterPayment { paid_at },
+    state_ref(),
+    tx(
+      [tenant_input(), state_input(datum)],
+      [
+        state_output(next),
+        rent_output(datum.asset, datum.amount),
+        output_to(bystander, lovelace, 1_000_000),
+      ],
+      [tenant_vkh],
+      time_at(paid_at),
+    ),
+  )
+}
+// ===================== END STAGING INTEGRATION AUDIT =====================
+
 
