@@ -1,0 +1,197 @@
+import {
+  BuiltTx,
+  Data,
+  deserializeAddress,
+  IFetcher,
+  ISubmitter,
+  mConStr0,
+  mPubKeyAddress,
+  NetworkInput,
+  output,
+  TxBuilder,
+  TxWallet,
+  UTxO,
+} from "@meshsdk/core";
+
+import { Blueprint, bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./contract.js";
+
+// Off-chain builder for the deposit-escrow "create deposit" transaction (ticket
+// C1.1, Phase 2 — off-chain builders). Framework-agnostic (no Node-only
+// dependencies), like contract.ts, so it is safe to import from a frontend too.
+//
+// The `deposit_escrow` spending validator (ticket B1.2) deliberately does NOT
+// gate deposit creation as a spend check — see that module's doc comment, "Why
+// `Deposit` is not a spend check" — because nothing at the script is spent yet
+// when a tenant first locks a deposit. Instead it exposes a structural check,
+// `is_valid_initial_deposit(datum, locked_lovelace)`, mirrored here in
+// `assertValidInitialDeposit` so a bad call fails fast, client-side, before a
+// transaction is ever built: `state == Active`, `deposit_amount > 0`,
+// `deposit_amount == locked_lovelace`, `deadline > 0`, `landlord != tenant`.
+// See `spec/escrow.md`.
+
+/** Find the `deposit_escrow` spending validator's compiled code in a blueprint. */
+export function getDepositEscrowValidator(blueprint: Blueprint): string {
+  return findValidator(blueprint, "deposit_escrow.spend");
+}
+
+/**
+ * The `deposit_escrow` validator's compiled code, from the blueprint bundled at
+ * build time. Throws if none was bundled — build the on-chain component and
+ * run the off-chain `just build` first.
+ */
+export function getBundledDepositEscrowValidator(): string {
+  if (bundledBlueprint === null) {
+    throw new Error(
+      "No blueprint was bundled into this build. Build the on-chain component " +
+        "(its `just build` writes ../blueprint/plutus.json), then run the " +
+        "off-chain `just build`.",
+    );
+  }
+  return getDepositEscrowValidator(bundledBlueprint);
+}
+
+/**
+ * Where the contract reads the chain and sends transactions. Every Mesh
+ * provider (BlockfrostProvider, YaciProvider, ...) is both.
+ */
+export type DepositEscrowProvider = IFetcher & ISubmitter;
+
+export type DepositEscrowContractInput = {
+  provider: DepositEscrowProvider;
+  /** The network transactions are built for: "preview", "preprod", "mainnet", or a devnet's `customNetwork(...)`. */
+  network: NetworkInput;
+  /** The tenant's wallet: it pays the deposit, gets the change, and signs the create-deposit tx. */
+  wallet: TxWallet;
+};
+
+export type CreateDepositParams = {
+  /** The security-deposit amount to lock at the script address, in lovelace. */
+  amountLovelace: bigint;
+  /** The landlord's bech32 address — paid out by `ReleaseToLandlord` (ticket B1.2). Must be a key-based address (see `spec/escrow.md`). */
+  landlordAddress: string;
+  /** The lease's deadline, as POSIX time in milliseconds — matches `EscrowDatum.deadline`. */
+  deadline: bigint;
+};
+
+/**
+ * Convert a bech32 address into the Plutus Data shape of Aiken's
+ * `cardano/address.Address` (`Constr 0 [payment_credential, stake_credential]`).
+ * Only key-based payment credentials are supported: `deposit_escrow`'s
+ * `signed_by` check has no way to authorize a script-controlled landlord or
+ * tenant (see `spec/escrow.md`, "Actors").
+ */
+export function addressToPlutusData(bech32: string): Data {
+  const { pubKeyHash, stakeCredentialHash, stakeScriptCredentialHash } =
+    deserializeAddress(bech32);
+  if (!pubKeyHash) {
+    throw new Error(
+      `Address "${bech32}" has no payment key hash. Only key-based landlord/tenant ` +
+        'addresses are supported by this MVP (see spec/escrow.md: "This MVP assumes ' +
+        'key-based addresses for both").',
+    );
+  }
+  if (stakeCredentialHash) return mPubKeyAddress(pubKeyHash, stakeCredentialHash);
+  if (stakeScriptCredentialHash) {
+    return mPubKeyAddress(pubKeyHash, stakeScriptCredentialHash, true);
+  }
+  return mPubKeyAddress(pubKeyHash);
+}
+
+/**
+ * Client-side mirror of `is_valid_initial_deposit` in `deposit_escrow.ak`.
+ * Throws with a message naming the failed field rather than letting an invalid
+ * create-deposit transaction reach the chain. `state == Active` is enforced by
+ * construction (`buildInitialDatum` always sets it) so it isn't checked here.
+ */
+export function assertValidInitialDeposit(params: CreateDepositParams, tenantAddress: string): void {
+  if (!(params.amountLovelace > 0n)) {
+    throw new Error("amountLovelace must be > 0 (EscrowDatum.deposit_amount > 0)");
+  }
+  if (!(params.deadline > 0n)) {
+    throw new Error("deadline must be > 0 (EscrowDatum.deadline > 0)");
+  }
+  if (params.landlordAddress === tenantAddress) {
+    throw new Error(
+      "landlordAddress must differ from the tenant's own address " +
+        "(EscrowDatum.landlord != EscrowDatum.tenant)",
+    );
+  }
+}
+
+/**
+ * Build the inline `EscrowDatum` (ticket B1.1) for a freshly created deposit:
+ * `state: Active`, the escrow's `EscrowState` is the first constructor
+ * (`Active | Released | Refunded | InDispute`), so it is Plutus Data's
+ * `Constr 0 []`.
+ */
+export function buildInitialDatum(params: CreateDepositParams, tenantAddress: string): Data {
+  return mConStr0([
+    params.amountLovelace,
+    addressToPlutusData(params.landlordAddress),
+    addressToPlutusData(tenantAddress),
+    params.deadline,
+    mConStr0([]), // EscrowState::Active
+  ]);
+}
+
+export class DepositEscrowContract {
+  private readonly provider: DepositEscrowProvider;
+  private readonly wallet: TxWallet;
+  private readonly builder: TxBuilder;
+  private readonly spendCompiledCode: string;
+
+  constructor(input: DepositEscrowContractInput) {
+    this.provider = input.provider;
+    this.wallet = input.wallet;
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
+    this.spendCompiledCode = getBundledDepositEscrowValidator();
+  }
+
+  /**
+   * The `deposit_escrow` script address deposits are locked at. The validator
+   * is unparameterized (see `spec/escrow.md`), so this address is the same for
+   * every lease.
+   */
+  get scriptAddress(): string {
+    return this.builder.scriptAddress({ code: this.spendCompiledCode, version: LANGUAGE_VERSION });
+  }
+
+  /**
+   * Build the "create deposit" transaction (ticket C1.1): a tenant-signed
+   * transaction that pays `amountLovelace` from the tenant's wallet to the
+   * `deposit_escrow` script address, with an inline `EscrowDatum { state:
+   * Active, .. }` satisfying `is_valid_initial_deposit`. Not gated by the
+   * spending validator (see that module's doc comment) — this builder is what
+   * keeps the output structurally valid. Returns the built, UNSIGNED
+   * transaction: `await built.sign()` then `await built.submit()` (the wallet
+   * signs), or hand `built.tx` to your own signer.
+   */
+  createDeposit = async (params: CreateDepositParams): Promise<BuiltTx> => {
+    const tenantAddress = await this.wallet.getChangeAddress();
+    assertValidInitialDeposit(params, tenantAddress);
+    const datum = buildInitialDatum(params, tenantAddress);
+
+    return this.builder.build(
+      [
+        output({
+          address: this.scriptAddress,
+          value: { lovelace: params.amountLovelace },
+          datum: { type: "inline", data: datum },
+          label: "escrowDeposit",
+        }),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  /**
+   * Find the escrow UTxO produced by a `createDeposit` transaction: the output
+   * at the `deposit_escrow` script address (the one carrying the inline
+   * `EscrowDatum`).
+   */
+  getEscrowUtxo = async (txHash: string): Promise<UTxO | undefined> => {
+    const utxos = await this.provider.fetchUTxOs(txHash);
+    const scriptAddress = this.scriptAddress;
+    return utxos.find((u) => u.output.address === scriptAddress);
+  };
+}
