@@ -95,6 +95,76 @@ Then run `/cardano-context` to persist Cardano directives into this project. (Ot
 - `setup-devnet` — local devnet / testnet setup and connection
 - `query-chain` — choosing how to read chain data (Blockfrost / Ogmios / indexers)
 
+## Current state — and what the next lane inherits
+
+The escrow's dispute flow (ticket **B3**) landed on `staging` on 2026-12-10.
+It is the reference for the lanes that follow it. **Take these as decided; do
+not re-open them.** The human-facing version of this section, with the
+concrete steps for the next lane, is
+[`docs/handoff-b3-dispute.md`](docs/handoff-b3-dispute.md).
+
+### What changed on chain
+
+- `deposit_escrow` is now **parameterised**:
+  `validator deposit_escrow(arbiter: VerificationKeyHash)`. The arbiter is a
+  **deployment constant** — the third party of the two-of-three quorum — not a
+  field of the datum, so whoever creates the escrow cannot pick the third
+  party of their own dispute. **Consequence: the escrow's script hash, and
+  with it its script address, changed.** The deployed value goes in the
+  README with the preprod addresses (D3b).
+- `EscrowRedeemer` is **v2**. `ResolveDispute { to_landlord: Bool }` was
+  **appended last**, so the constructor indices of `Deposit` (0),
+  `ReleaseToLandlord` (1), `RefundToTenant` (2) and `StartDispute` (3) do not
+  move. `StartDispute` is no longer a rejected placeholder: it is implemented.
+- `StartDispute` moves the escrow from `Active` to `InDispute` **without moving
+  funds**: the successor output has to sit at the escrow's own address, carry at
+  least the spent value, and carry the same datum with the state changed.
+  `ResolveDispute` pays the whole deposit to one party.
+
+### What changed off chain
+
+- `DepositEscrowContract` takes an `arbiterKeyHash` (28 bytes of hex) and
+  derives its script address from the **parameterised** script. A contract that
+  does not apply the parameter derives a **different address** than the chain
+  runs — the deposit would lock where nobody can spend it from.
+- The quorum is counted over the transaction's **required signers**, declared
+  with `guard.pubKey({ keyHash })`. A party that only signs because it owns an
+  input it spends (the fee payer, say) is **not** in that set and does not
+  count toward the quorum.
+- `readEscrowState()` reads the escrow's datum and state from chain
+  (`active | released | refunded | in_dispute`) — the interface the dashboards
+  (D1.1, D2.2) consume.
+- The Plutus data codec lives in its own module, `off-chain/src/plutus-data.ts`,
+  shared by the escrow and the payment protocol. **One codec, not two.**
+
+### The three things to accept
+
+1. **The quorum counts declared signers, not signers.** A transaction can carry
+   three witnesses and still have a quorum of two. Declare the two parties
+   with `guard.pubKey`; do not try to infer the quorum from the witnesses.
+2. **The recipient has to be one of the two who sign** — "the winner plus one
+   other". It keeps the escrow's standing rule that money only moves to a
+   party that agreed.
+3. **Arbitration replaces unanimity once contested.** While an escrow is
+   `InDispute`, the arbiter's signature can substitute for the
+   counterparty's. That is the deliberate trade-off of B3: the alternative is
+   a deposit that can never be recovered. It is invariant 9 of
+   [`spec/dispute.md`](spec/dispute.md).
+
+### Still open — decide before the final commit
+
+- **The deployment's arbiter.** Nothing is deployed yet, so choosing it is free
+  today and expensive after D3a. Pick the key hash once and use it everywhere.
+- **Double satisfaction.** The escrow's `paid_to` is not tagged with the
+  escrow's own `OutputReference`, so one payout to the landlord can satisfy two
+  escrows at once — the payment validator prevents this by tagging rent with
+  the schedule's reference, the escrow does not. **Not fixed on purpose:** it is
+  validator logic, not a test fix, and it lands with the escrow validator
+  work. The same gap applies to `ResolveDispute`.
+- **A split resolution** (damages) is out of scope: the whole deposit goes to
+  one side. A split pays both parties, so both would have to sign, and the
+  arbiter could no longer force an outcome.
+
 ## Gotchas
 
 - **Don't hand-edit connection URLs in `.env`.** They're populated at runtime by whichever component provides a local endpoint (see Golden rule 3). Blank is a valid state — it means "use the public fallback."
