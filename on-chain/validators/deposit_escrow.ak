@@ -46,6 +46,7 @@
 //// invoked as part of a script execution. See `spec/escrow.md`.
 
 use aiken/collection/list
+use aiken/crypto.{VerificationKeyHash}
 use aiken/interval
 use cardano/address
 use cardano/address.{Address, VerificationKey}
@@ -59,7 +60,7 @@ use escrow.{
 }
 use helpers.{mock_output_reference, value_covers}
 
-validator deposit_escrow {
+validator deposit_escrow(arbiter: VerificationKeyHash) {
   spend(
     datum: Option<EscrowDatum>,
     redeemer: EscrowRedeemer,
@@ -74,8 +75,8 @@ validator deposit_escrow {
       // doc comment, "Why `Deposit` is not a spend check".
       Deposit -> False
       StartDispute -> validate_start_dispute(escrow_datum, self, own_ref)
-      // Placeholder: the 2-of-3 quorum lands with ticket B3.
-      ResolveDispute { .. } -> False
+      ResolveDispute { to_landlord } ->
+        validate_resolve(escrow_datum, to_landlord, arbiter, self)
     }
   }
 
@@ -137,6 +138,64 @@ fn carries_disputed_datum(successor: Output, datum: EscrowDatum) -> Bool {
       disputed == EscrowDatum { ..datum, state: InDispute }
     }
     _ -> False
+  }
+}
+
+/// `ResolveDispute`: the deposit is paid out to one of the parties, but only
+/// with a two-of-three quorum — the landlord, the tenant and the arbiter —
+/// among the transaction's required signers, and only if the party that
+/// receives the money is one of the two that signed.
+///
+/// Requiring the recipient to sign keeps the escrow's standing rule that
+/// money only moves to a party that agreed: without it, the tenant and the
+/// arbiter could redirect the deposit to the landlord, and the landlord and
+/// the arbiter to the tenant, without the recipient ever consenting.
+fn validate_resolve(
+  datum: EscrowDatum,
+  to_landlord: Bool,
+  arbiter: VerificationKeyHash,
+  self: Transaction,
+) -> Bool {
+  let recipient = if to_landlord { datum.landlord } else { datum.tenant }
+  and {
+    datum.state == InDispute,
+    approvals(datum, arbiter, self) >= 2,
+    signed_by(self, recipient),
+    paid_to(self.outputs, recipient) >= datum.deposit_amount,
+  }
+}
+
+/// How many of {landlord, tenant, arbiter} are among the transaction's
+/// required signers.
+///
+/// Counted over *distinct* parties: a deployment whose arbiter happens to be
+/// the landlord must not count the same key twice, or one signature would
+/// look like a quorum.
+fn approvals(
+  datum: EscrowDatum,
+  arbiter: VerificationKeyHash,
+  self: Transaction,
+) -> Int {
+  let landlord_signed = signed_by(self, datum.landlord)
+  let tenant_signed = signed_by(self, datum.tenant)
+  let arbiter_signed = list.has(self.extra_signatories, arbiter)
+  let arbiter_is_landlord = party_vkh(datum.landlord) == Some(arbiter)
+  let arbiter_is_tenant = party_vkh(datum.tenant) == Some(arbiter)
+  (if landlord_signed { 1 } else { 0 })
+    + (if tenant_signed { 1 } else { 0 })
+    + (if arbiter_signed && !arbiter_is_landlord && !arbiter_is_tenant {
+      1
+    } else {
+      0
+    })
+}
+
+/// The key hash of a key-based party, if it has one. A script-controlled
+/// party has no key, so it can neither sign nor count toward the quorum.
+fn party_vkh(party: Address) -> Option<VerificationKeyHash> {
+  when party.payment_credential is {
+    VerificationKey(vkh) -> Some(vkh)
+    _ -> None
   }
 }
 
@@ -213,6 +272,12 @@ const landlord_vkh =
 const tenant_vkh =
   #"22222222222222222222222222222222222222222222222222222222"
 
+/// The arbiter's key hash: a deployment constant of the validator, so the
+/// third party of the two-of-three quorum cannot be chosen by whoever
+/// creates the escrow.
+const arbiter_vkh =
+  #"77777777777777777777777777777777777777777777777777777777"
+
 fn test_landlord() -> Address {
   address.from_verification_key(landlord_vkh)
 }
@@ -250,7 +315,7 @@ test success_release_to_landlord_with_both_signatures() {
       extra_signatories: [landlord_vkh, tenant_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- rejection: ReleaseToLandlord missing the tenant's signature ---
@@ -263,7 +328,7 @@ test fail_release_to_landlord_without_tenant_signature() fail {
       extra_signatories: [landlord_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- happy path: RefundToTenant after the lease deadline, tenant alone ---
@@ -277,7 +342,7 @@ test success_refund_to_tenant_after_deadline() {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- happy path: RefundToTenant before the deadline, both parties agree ---
@@ -291,7 +356,7 @@ test success_refund_to_tenant_early_with_both_signatures() {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.before(datum.deadline - 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- rejection: RefundToTenant before the deadline, tenant alone (no landlord
@@ -306,7 +371,7 @@ test fail_refund_to_tenant_early_without_landlord_signature() fail {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.before(datum.deadline - 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- rejection: payout short-changes the recipient ---
@@ -319,7 +384,7 @@ test fail_release_to_landlord_with_insufficient_payout() fail {
       extra_signatories: [landlord_vkh, tenant_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount - 1)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- rejection: a non-Active escrow has nothing left to release ---
@@ -332,14 +397,14 @@ test fail_release_to_landlord_when_already_released() fail {
       extra_signatories: [landlord_vkh, tenant_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- rejection: ResolveDispute is a placeholder until the quorum lands ---
 
 test fail_resolve_dispute_is_rejected() fail {
   let datum = test_datum()
-  deposit_escrow.spend(
+  deposit_escrow.spend(arbiter_vkh, 
     Some(datum),
     ResolveDispute { to_landlord: True },
     mock_output_reference(0),
@@ -391,7 +456,7 @@ test success_start_dispute_by_landlord() {
       extra_signatories: [landlord_vkh],
       outputs: [dispute_successor(datum)],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 test success_start_dispute_by_tenant() {
@@ -403,7 +468,7 @@ test success_start_dispute_by_tenant() {
       extra_signatories: [tenant_vkh],
       outputs: [dispute_successor(datum)],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 test fail_start_dispute_without_a_party() fail {
@@ -415,7 +480,7 @@ test fail_start_dispute_without_a_party() fail {
       extra_signatories: [],
       outputs: [dispute_successor(datum)],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 test fail_start_dispute_when_already_in_dispute() fail {
@@ -427,7 +492,7 @@ test fail_start_dispute_when_already_in_dispute() fail {
       extra_signatories: [landlord_vkh],
       outputs: [dispute_successor(datum)],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 test fail_start_dispute_when_already_released() fail {
@@ -439,7 +504,7 @@ test fail_start_dispute_when_already_released() fail {
       extra_signatories: [landlord_vkh],
       outputs: [dispute_successor(datum)],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 /// A dispute moves no funds: the successor must carry at least what the
@@ -460,7 +525,7 @@ test fail_start_dispute_drops_the_deposit() fail {
       extra_signatories: [landlord_vkh],
       outputs: [short],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 /// A dispute cannot strand the deposit either: the successor has to be at
@@ -481,14 +546,14 @@ test fail_start_dispute_moves_the_funds_out() fail {
       extra_signatories: [landlord_vkh],
       outputs: [elsewhere],
     }
-  deposit_escrow.spend(Some(datum), StartDispute, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), StartDispute, mock_output_reference(0), tx)
 }
 
 // --- rejection: Deposit is never a valid redeemer to spend an existing UTxO ---
 
 test fail_deposit_is_never_a_valid_spend() fail {
   let datum = test_datum()
-  deposit_escrow.spend(Some(datum), Deposit, mock_output_reference(0), placeholder)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), Deposit, mock_output_reference(0), placeholder)
 }
 
 // --- "create deposit" structural checks (ticket C1.1 builds against these;
@@ -541,7 +606,7 @@ test fail_refund_to_tenant_when_already_refunded() fail {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- gap (B1.3 audit): RefundToTenant has no test for an insufficient
@@ -557,7 +622,7 @@ test fail_refund_to_tenant_with_insufficient_payout() fail {
       outputs: [payout_output(datum.tenant, datum.deposit_amount - 1)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- gap (B1.3 audit): the tenant's signature is unconditionally required
@@ -575,7 +640,7 @@ test fail_refund_to_tenant_after_deadline_without_tenant_signature() fail {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- gap (B1.3 audit): `fail_release_to_landlord_with_insufficient_payout`
@@ -591,7 +656,7 @@ test fail_release_to_landlord_paid_to_wrong_address() fail {
       extra_signatories: [landlord_vkh, tenant_vkh],
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- gap (B1.3 audit): same as above, for RefundToTenant — full amount
@@ -606,7 +671,7 @@ test fail_refund_to_tenant_paid_to_wrong_address() fail {
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- gap (B1.3 audit): a missing output altogether (as opposed to an
@@ -618,7 +683,7 @@ test fail_release_to_landlord_with_no_outputs() fail {
   let datum = test_datum()
   let tx =
     Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh] }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // ===================== STAGING INTEGRATION AUDIT (test/staging-integration-audit) =====================
@@ -674,9 +739,9 @@ test double_satisfaction_two_escrows_same_landlord_equal_amounts() {
       outputs: [payout_output(datum_a.landlord, datum_a.deposit_amount)],
     }
   let escrow_a_approved =
-    deposit_escrow.spend(Some(datum_a), ReleaseToLandlord, mock_output_reference(0), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_a), ReleaseToLandlord, mock_output_reference(0), tx)
   let escrow_b_approved =
-    deposit_escrow.spend(Some(datum_b), ReleaseToLandlord, mock_output_reference(1), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_b), ReleaseToLandlord, mock_output_reference(1), tx)
   // BUG: both calls approve the release from the same single output.
   and { escrow_a_approved, escrow_b_approved }
 }
@@ -699,9 +764,9 @@ test double_satisfaction_two_escrows_same_landlord_unequal_amounts() {
       outputs: [payout_output(datum_big.landlord, datum_big.deposit_amount)],
     }
   let big_approved =
-    deposit_escrow.spend(Some(datum_big), ReleaseToLandlord, mock_output_reference(0), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_big), ReleaseToLandlord, mock_output_reference(0), tx)
   let small_approved =
-    deposit_escrow.spend(Some(datum_small), ReleaseToLandlord, mock_output_reference(1), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_small), ReleaseToLandlord, mock_output_reference(1), tx)
   // BUG: the small escrow is approved even though not one lovelace of its
   // own deposit was ever paid out — the big escrow's payout is reused.
   and { big_approved, small_approved }
@@ -721,9 +786,9 @@ test double_satisfaction_two_escrows_same_tenant_refund() {
       validity_range: interval.after(datum_b.deadline + 1),
     }
   let escrow_a_approved =
-    deposit_escrow.spend(Some(datum_a), RefundToTenant, mock_output_reference(0), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_a), RefundToTenant, mock_output_reference(0), tx)
   let escrow_b_approved =
-    deposit_escrow.spend(Some(datum_b), RefundToTenant, mock_output_reference(1), tx)
+    deposit_escrow.spend(arbiter_vkh, Some(datum_b), RefundToTenant, mock_output_reference(1), tx)
   // BUG: both calls approve the refund from the same single output.
   and { escrow_a_approved, escrow_b_approved }
 }
@@ -746,7 +811,7 @@ test zero_amount_release_needs_no_payout() {
   let datum = EscrowDatum { ..test_datum(), deposit_amount: 0 }
   let tx =
     Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh], outputs: [] }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 /// Same hole, `RefundToTenant` side, after the deadline.
@@ -759,7 +824,7 @@ test zero_amount_refund_needs_no_payout() {
       outputs: [],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 /// A negative `deposit_amount` is worse still: `paid_to(...) >= negative` is
@@ -769,7 +834,7 @@ test negative_amount_release_needs_no_payout() {
   let datum = EscrowDatum { ..test_datum(), deposit_amount: -5_000_000 }
   let tx =
     Transaction { ..placeholder, extra_signatories: [landlord_vkh, tenant_vkh], outputs: [] }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- edge-case sweep: landlord and tenant are the same key -----------------
@@ -791,7 +856,7 @@ test identical_landlord_and_tenant_release_needs_one_signature() {
       extra_signatories: [landlord_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 // --- edge-case sweep: deadline exactly at the validity-range boundary ------
@@ -811,7 +876,7 @@ test refund_lease_ended_boundary_validity_starts_at_deadline() fail {
       // Starts AT the deadline, not after it.
       validity_range: interval.after(datum.deadline),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 // Actual result: `interval.is_entirely_after` is a strict comparison, so a
 // validity range starting exactly at `deadline` is NOT considered "entirely
@@ -836,7 +901,7 @@ test fail_release_to_landlord_when_in_dispute() fail {
       extra_signatories: [landlord_vkh, tenant_vkh],
       outputs: [payout_output(datum.landlord, datum.deposit_amount)],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
 test fail_refund_to_tenant_when_in_dispute() fail {
@@ -848,7 +913,7 @@ test fail_refund_to_tenant_when_in_dispute() fail {
       outputs: [payout_output(datum.tenant, datum.deposit_amount)],
       validity_range: interval.after(datum.deadline + 1),
     }
-  deposit_escrow.spend(Some(datum), RefundToTenant, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), RefundToTenant, mock_output_reference(0), tx)
 }
 
 // --- edge-case sweep: an extra, unrelated output alongside the payout -----
@@ -872,6 +937,216 @@ test success_release_to_landlord_with_extra_unrelated_output() {
         payout_output(datum.landlord, datum.deposit_amount),
       ],
     }
-  deposit_escrow.spend(Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
+  deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 // ===================== END STAGING INTEGRATION AUDIT =====================
+
+// --- ResolveDispute: the two-of-three quorum ------------------------------
+
+/// A key that is none of the three parties.
+const stranger_vkh =
+  #"88888888888888888888888888888888888888888888888888888888"
+
+/// The escrow UTxO a dispute is resolved from: the deposit, at the escrow's
+/// own address, already contested.
+fn disputed_input() -> Input {
+  Input {
+    output_reference: mock_output_reference(0),
+    output: Output {
+      address: escrow_address(),
+      value: assets.from_lovelace(50_000_000),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
+/// The escrow's datum in the contested state.
+fn disputed_datum() -> EscrowDatum {
+  EscrowDatum { ..test_datum(), state: InDispute }
+}
+
+test success_resolve_dispute_to_landlord_with_landlord_and_arbiter() {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, arbiter_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test success_resolve_dispute_to_tenant_with_tenant_and_arbiter() {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [tenant_vkh, arbiter_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: False },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test success_resolve_dispute_with_both_parties() {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, tenant_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+/// The DoD's rejection case: one signature is not a quorum.
+test fail_resolve_dispute_with_one_signature() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test fail_resolve_dispute_when_not_in_dispute() fail {
+  let datum = test_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, arbiter_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+/// The party that receives the deposit has to be one of the two who sign it:
+/// the arbiter and the tenant cannot push the money to the landlord.
+test fail_resolve_dispute_to_landlord_without_the_landlord() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [tenant_vkh, arbiter_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test fail_resolve_dispute_without_payout() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, arbiter_vkh],
+      outputs: [],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test fail_resolve_dispute_to_the_wrong_address() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, arbiter_vkh],
+      outputs: [payout_output(datum.tenant, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+test fail_resolve_dispute_with_an_unrelated_signature() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh, stranger_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    arbiter_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}
+
+/// The arbiter cannot double-count: a deployment whose arbiter is the
+/// landlord still has only one distinct party.
+test fail_resolve_dispute_with_the_arbiter_as_the_landlord() fail {
+  let datum = disputed_datum()
+  let tx =
+    Transaction {
+      ..placeholder,
+      inputs: [disputed_input()],
+      extra_signatories: [landlord_vkh],
+      outputs: [payout_output(datum.landlord, datum.deposit_amount)],
+    }
+  deposit_escrow.spend(
+    landlord_vkh,
+    Some(datum),
+    ResolveDispute { to_landlord: True },
+    mock_output_reference(0),
+    tx,
+  )
+}

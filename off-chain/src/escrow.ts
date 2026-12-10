@@ -1,5 +1,7 @@
 import {
+  applyParamsToScript,
   BuiltTx,
+  builtinByteString,
   Data,
   deserializeAddress,
   IFetcher,
@@ -35,11 +37,27 @@ export function getDepositEscrowValidator(blueprint: Blueprint): string {
 }
 
 /**
- * The `deposit_escrow` validator's compiled code, from the blueprint bundled at
- * build time. Throws if none was bundled — build the on-chain component and
- * run the off-chain `just build` first.
+ * Apply the arbiter's key hash to the `deposit_escrow` spending validator.
+ *
+ * The arbiter is a *deployment constant* of the validator — the third party of
+ * the two-of-three dispute quorum — not a field of the datum. Keeping it out
+ * of the datum is what stops whoever creates the escrow from choosing the
+ * third party of their own dispute.
  */
-export function getBundledDepositEscrowValidator(): string {
+export function getDepositEscrowScript(blueprint: Blueprint, arbiterKeyHash: string): string {
+  return applyParamsToScript(
+    getDepositEscrowValidator(blueprint),
+    [builtinByteString(arbiterKeyHash)],
+    "JSON",
+  );
+}
+
+/**
+ * The `deposit_escrow` validator's compiled code, with the arbiter applied,
+ * from the blueprint bundled at build time. Throws if none was bundled — build
+ * the on-chain component and run the off-chain `just build` first.
+ */
+export function getBundledDepositEscrowScript(arbiterKeyHash: string): string {
   if (bundledBlueprint === null) {
     throw new Error(
       "No blueprint was bundled into this build. Build the on-chain component " +
@@ -47,7 +65,18 @@ export function getBundledDepositEscrowValidator(): string {
         "off-chain `just build`.",
     );
   }
-  return getDepositEscrowValidator(bundledBlueprint);
+  return getDepositEscrowScript(bundledBlueprint, arbiterKeyHash);
+}
+
+/**
+ * The arbiter's key hash: 28 bytes of hex. It is public information — the
+ * arbiter signs with its own wallet, out of band — but a malformed value
+ * would silently produce a script address nobody can spend from.
+ */
+export function assertValidArbiterKeyHash(arbiterKeyHash: string): void {
+  if (!/^[0-9a-fA-F]{56}$/.test(arbiterKeyHash)) {
+    throw new Error("arbiterKeyHash must be 28 bytes of hex");
+  }
 }
 
 /**
@@ -62,6 +91,12 @@ export type DepositEscrowContractInput = {
   network: NetworkInput;
   /** The tenant's wallet: it pays the deposit, gets the change, and signs the create-deposit tx. */
   wallet: TxWallet;
+  /**
+   * The arbiter's key hash (28 bytes of hex) — the deployment constant that
+   * fixes the third party of the two-of-three dispute quorum. Public, never a
+   * secret: the arbiter signs with its own wallet, out of band.
+   */
+  arbiterKeyHash: string;
 };
 
 export type CreateDepositParams = {
@@ -144,13 +179,17 @@ export class DepositEscrowContract {
     this.provider = input.provider;
     this.wallet = input.wallet;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
-    this.spendCompiledCode = getBundledDepositEscrowValidator();
+    assertValidArbiterKeyHash(input.arbiterKeyHash);
+    // The arbiter is part of the validator's identity: the script address
+    // depends on it, so the parameter has to be applied before the address is
+    // derived.
+    this.spendCompiledCode = getBundledDepositEscrowScript(input.arbiterKeyHash);
   }
 
   /**
    * The `deposit_escrow` script address deposits are locked at. The validator
-   * is unparameterized (see `spec/escrow.md`), so this address is the same for
-   * every lease.
+   * is parameterised with the arbiter's key hash, so the address depends on
+   * the deployment's arbiter.
    */
   get scriptAddress(): string {
     return this.builder.scriptAddress({ code: this.spendCompiledCode, version: LANGUAGE_VERSION });

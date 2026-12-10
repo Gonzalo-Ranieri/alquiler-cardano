@@ -24,6 +24,14 @@ const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
+/**
+ * The arbiter's key hash — a deployment constant of the `deposit_escrow`
+ * validator. Any 28 bytes of hex will do for a test that never opens a
+ * dispute; the real one has to belong to the wallet that will arbitrate.
+ */
+const ARBITER_KEY_HASH =
+  "9c3f1a7e5b2d8064f1e3a9c7b5d2e8f4a6c1b3d5e7f9a2c4b6d8e0f2";
+
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
@@ -121,7 +129,12 @@ async function confirmed(
       },
       provider,
     );
-    const contract = new DepositEscrowContract({ provider, network, wallet: tenantWallet });
+    const contract = new DepositEscrowContract({
+      provider,
+      network,
+      wallet: tenantWallet,
+      arbiterKeyHash: ARBITER_KEY_HASH,
+    });
 
     const amountLovelace = 50_000_000n;
     const deadline = 1_893_456_000_000n; // far-future POSIX ms

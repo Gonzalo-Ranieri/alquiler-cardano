@@ -73,7 +73,7 @@ Common checks, for every redeemer:
 |-------------------|---------------------------------------------------------------------------|
 | `RegisterPayment { paid_at }` | `paid_at` falls inside the transaction's finite validity range, which is at most 10 minutes wide; `paid_at >= next_due - period`; the transaction spends at least one UTxO owned by the tenant's key (so the ledger requires the tenant's signature); the outputs tagged with the schedule's own reference (the spent state `OutputReference`) pay exactly `amount` of `asset` to `landlord` (split across tagged outputs is allowed); the new datum equals the old one with a `Payment { index: length(payments), due: next_due, paid_at, amount }` appended, `next_due + period`, and `arrears = False`. |
 | `CheckArrears`    | The transaction's earliest execution time (finite lower bound, plus one when exclusive) is strictly after `next_due`; the new datum equals the old one with `arrears = True` and everything else unchanged. |
-| `StartDispute`    | Always rejected. Placeholder for ticket B3.                               |
+| `StartDispute`    | Always rejected. Out of scope for B3 — see [`dispute.md`](dispute.md).      |
 
 ## Transactions
 
@@ -133,7 +133,10 @@ Common checks, for every redeemer:
 - Closing the schedule at lease end and reclaiming the state UTxO's min ADA.
 - Per-payment receipt tokens (the append-only history is the receipt).
 - A grace period before `CheckArrears` can flag the schedule.
-- Dispute resolution: `StartDispute` is a rejected placeholder for B3.
+- Dispute resolution: `StartDispute` is a rejected placeholder, out of scope
+  for B3 — see [`dispute.md`](dispute.md). The schedule has no locked funds to
+  dispute, and clawing back past payments would mean reversing an append-only
+  history, which is a different protocol.
 - Price risk of a non-ADA rent asset.
 
 ## Implementation
