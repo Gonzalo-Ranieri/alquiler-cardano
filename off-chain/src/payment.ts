@@ -34,8 +34,11 @@ import { bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./contract.js
 /** Asset name of the schedule's thread token. */
 export const THREAD_NAME = "RentChainSchedule";
 
-/** How long a built payment transaction stays valid. */
-const TX_VALIDITY_MS = 10 * 60_000;
+/**
+ * How long a built payment transaction stays valid. Kept short enough to stay
+ * inside a local devnet's time-translation horizon.
+ */
+const TX_VALIDITY_MS = 2 * 60_000;
 
 /** Lower-bound slack so slot rounding never pushes the range past `paid_at`. */
 const VALIDITY_SLACK_MS = 5_000;
@@ -68,7 +71,8 @@ export type PaymentDatum = {
 
 /**
  * Terms needed to create a schedule; history and arrears start empty.
- * `tenant` must be a public-key address: the validator checks its signature.
+ * `tenant` must be a public-key address: the validator requires every payment
+ * to spend an input owned by this key.
  */
 export type PaymentTerms = Omit<PaymentDatum, "payments" | "arrears">;
 
