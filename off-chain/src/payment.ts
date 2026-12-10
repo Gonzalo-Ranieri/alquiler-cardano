@@ -27,6 +27,18 @@ import {
 import type { Data } from "@meshsdk/core";
 
 import { bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./contract.js";
+import {
+  addressData,
+  boolOf,
+  bytesOf,
+  decodeAddress,
+  fieldsOf,
+  intOf,
+  listOf,
+  safeInt,
+  toBuilderData,
+  type MeshData,
+} from "./plutus-data.js";
 
 // Core, framework-agnostic bindings for the periodic-payment protocol (tickets
 // C2.1/C2.2). No Node-only dependencies: safe to import from a browser. The
@@ -125,133 +137,6 @@ export type PaymentContractInput = {
   wallet: TxWallet;
 };
 
-// --------------------------- Plutus data helpers ------------------------------
-
-type MeshConstr = { constructor: bigint; fields: MeshData[] };
-
-type MeshData =
-  | MeshConstr
-  | { int: bigint }
-  | { bytes: string }
-  | { list: MeshData[] }
-  | { map: Array<[MeshData, MeshData]> };
-
-// `"constructor" in data` matches every object (Object.prototype has it), so
-// narrow on the unique `fields` key instead.
-function isConstr(data: MeshData): data is MeshConstr {
-  return "constructor" in data && "fields" in data;
-}
-
-function fieldsOf(data: MeshData): MeshData[] {
-  if (isConstr(data)) return data.fields;
-  throw new Error("Expected a constructor in Plutus data");
-}
-
-function intOf(data: MeshData): bigint {
-  if ("int" in data) return data.int;
-  throw new Error("Expected an integer in Plutus data");
-}
-
-function bytesOf(data: MeshData): string {
-  if ("bytes" in data) return data.bytes;
-  throw new Error("Expected bytes in Plutus data");
-}
-
-function listOf(data: MeshData): MeshData[] {
-  if ("list" in data) return data.list;
-  throw new Error("Expected a list in Plutus data");
-}
-
-function boolOf(data: MeshData): boolean {
-  // Aiken encodes Bool as False = tag 0, True = tag 1.
-  if (isConstr(data)) {
-    if (data.constructor === 0n) return false;
-    if (data.constructor === 1n) return true;
-    throw new Error(`Invalid Bool constructor: ${data.constructor}`);
-  }
-  throw new Error("Expected a boolean in Plutus data");
-}
-
-function safeInt(value: bigint, field: string): number {
-  const n = Number(value);
-  if (!Number.isSafeInteger(n)) {
-    throw new Error(`${field} is outside the safe integer range`);
-  }
-  return n;
-}
-
-/** Turn Mesh's decoded datum shape back into TxBuilder input data. */
-function toBuilderData(data: MeshData): Data {
-  if ("int" in data) return data.int;
-  if ("bytes" in data) return data.bytes;
-  if ("list" in data) return data.list.map(toBuilderData);
-  if (isConstr(data)) {
-    return {
-      alternative: Number(data.constructor),
-      fields: data.fields.map(toBuilderData),
-    };
-  }
-  throw new Error("Unsupported Plutus data");
-}
-
-function credentialData(hash: string, isScript: boolean): Data {
-  // Credential = VerificationKey(tag 0) | Script(tag 1), one hash field.
-  return { alternative: isScript ? 1 : 0, fields: [hash] };
-}
-
-function addressData(address: string): Data {
-  // Aiken's Address is { payment_credential, stake_credential:
-  // Option<StakeCredential> }, where StakeCredential is Inline(Credential) or
-  // Pointer(...). Mesh's mPubKeyAddress/mScriptAddress mishandle a script stake
-  // credential, so encode the shape by hand.
-  const decoded = deserializeAddress(address);
-  if (decoded.pubKeyHash === "" && decoded.scriptHash === "") {
-    throw new Error(`Unsupported address (no payment credential): ${address}`);
-  }
-  const payment = decoded.pubKeyHash
-    ? credentialData(decoded.pubKeyHash, false)
-    : credentialData(decoded.scriptHash, true);
-  const stakeCredential = decoded.stakeCredentialHash
-    ? credentialData(decoded.stakeCredentialHash, false)
-    : decoded.stakeScriptCredentialHash
-      ? credentialData(decoded.stakeScriptCredentialHash, true)
-      : undefined;
-  // Some(Inline(credential)) or None.
-  const stake: Data = stakeCredential
-    ? { alternative: 0, fields: [{ alternative: 0, fields: [stakeCredential] }] }
-    : { alternative: 1, fields: [] };
-  return { alternative: 0, fields: [payment, stake] };
-}
-
-/** Decode an on-chain Address back to bech32 for the given network. */
-function decodeAddress(data: Data, networkId: number): string {
-  const addressFields = (data as { fields: Data[] }).fields;
-  const payment = addressFields[0] as { alternative: number; fields: Data[] };
-  const stake = addressFields[1] as { alternative: number; fields: Data[] };
-  const paymentHash = payment.fields[0] as string;
-  // Some(Inline(Credential(hash))): Option -> StakeCredential -> Credential.
-  const stakeCredential =
-    stake.alternative === 0
-      ? (stake.fields[0] as { alternative: number; fields: Data[] })
-      : undefined;
-  const credential = stakeCredential
-    ? (stakeCredential.fields[0] as { alternative: number; fields: Data[] })
-    : undefined;
-  const stakeKey =
-    credential?.alternative === 0 ? (credential.fields[0] as string) : undefined;
-  const stakeScript =
-    credential?.alternative === 1 ? (credential.fields[0] as string) : undefined;
-  const paymentCredential =
-    payment.alternative === 0 ? { pubKeyHash: paymentHash } : { scriptHash: paymentHash };
-  return core.serializeAddress(
-    {
-      ...paymentCredential,
-      stakeCredentialHash: stakeKey,
-      stakeScriptCredentialHash: stakeScript,
-    },
-    networkId,
-  );
-}
 
 /** Encode a full `PaymentDatum` as the builder's Plutus data. */
 export function encodeDatum(datum: PaymentDatum): Data {

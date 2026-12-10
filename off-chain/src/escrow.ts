@@ -4,6 +4,7 @@ import {
   builtinByteString,
   Data,
   deserializeAddress,
+  deserializeDatum,
   IFetcher,
   ISubmitter,
   mConStr0,
@@ -16,6 +17,14 @@ import {
 } from "@meshsdk/core";
 
 import { Blueprint, bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./contract.js";
+import {
+  decodeAddress,
+  fieldsOf,
+  intOf,
+  isConstr,
+  toBuilderData,
+  type MeshData,
+} from "./plutus-data.js";
 
 // Off-chain builder for the deposit-escrow "create deposit" transaction (ticket
 // C1.1, Phase 2 — off-chain builders). Framework-agnostic (no Node-only
@@ -109,6 +118,65 @@ export type CreateDepositParams = {
 };
 
 /**
+ * The escrow's lifecycle state. `in_dispute` is the contested state: the
+ * deposit stays locked and only the two-of-three quorum can move it (see
+ * `spec/dispute.md`).
+ */
+export type EscrowState = "active" | "released" | "refunded" | "in_dispute";
+
+/** The escrow datum, as the off-chain side models it. */
+export type EscrowDatum = {
+  depositAmount: bigint;
+  landlord: string;
+  tenant: string;
+  deadline: bigint;
+  state: EscrowState;
+};
+
+/** An escrow read from chain: its datum plus the UTxO that carries it. */
+export type EscrowStateView = EscrowDatum & { utxo: UTxO };
+
+/**
+ * Decode an on-chain `EscrowDatum`.
+ *
+ * The wire format is `Constr 0 [deposit_amount, landlord, tenant, deadline,
+ * state]`, with the state as `Constr 0..3 []` for Active / Released /
+ * Refunded / InDispute.
+ */
+export function decodeEscrowDatum(raw: MeshData, networkId = 0): EscrowDatum {
+  const fields = fieldsOf(raw);
+  if (fields.length !== 5) {
+    throw new Error(`EscrowDatum must have 5 fields, got ${fields.length}`);
+  }
+  return {
+    depositAmount: intOf(fields[0]!),
+    landlord: decodeAddress(toBuilderData(fields[1]!), networkId),
+    tenant: decodeAddress(toBuilderData(fields[2]!), networkId),
+    deadline: intOf(fields[3]!),
+    state: stateOf(fields[4]!),
+  };
+}
+
+/** The lifecycle state, from its constructor tag. */
+function stateOf(data: MeshData): EscrowState {
+  if (!isConstr(data)) {
+    throw new Error("Expected an escrow state in Plutus data");
+  }
+  switch (Number(data.constructor)) {
+    case 0:
+      return "active";
+    case 1:
+      return "released";
+    case 2:
+      return "refunded";
+    case 3:
+      return "in_dispute";
+    default:
+      throw new Error(`Invalid EscrowState constructor: ${data.constructor}`);
+  }
+}
+
+/**
  * Convert a bech32 address into the Plutus Data shape of Aiken's
  * `cardano/address.Address` (`Constr 0 [payment_credential, stake_credential]`).
  * Only key-based payment credentials are supported: `deposit_escrow`'s
@@ -174,10 +242,12 @@ export class DepositEscrowContract {
   private readonly wallet: TxWallet;
   private readonly builder: TxBuilder;
   private readonly spendCompiledCode: string;
+  private readonly networkId: number;
 
   constructor(input: DepositEscrowContractInput) {
     this.provider = input.provider;
     this.wallet = input.wallet;
+    this.networkId = input.network === "mainnet" ? 1 : 0;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     assertValidArbiterKeyHash(input.arbiterKeyHash);
     // The arbiter is part of the validator's identity: the script address
@@ -233,4 +303,25 @@ export class DepositEscrowContract {
     const scriptAddress = this.scriptAddress;
     return utxos.find((u) => u.output.address === scriptAddress);
   };
+
+  /**
+   * Read the escrow's current state from chain: its decoded datum and the
+   * UTxO that carries it, or `undefined` when there is no escrow.
+   *
+   * This is the interface the dashboards (D1.1, D2.2) consume.
+   */
+  readEscrowState = async (): Promise<EscrowStateView | undefined> => {
+    const utxos = await this.provider.fetchAddressUTxOs(this.scriptAddress);
+    const utxo = utxos.find((candidate) => candidate.output.plutusData !== undefined);
+    if (utxo === undefined) return undefined;
+    return { ...decodeEscrowDatum(this.rawDatum(utxo), this.networkId), utxo };
+  };
+
+  private rawDatum(utxo: UTxO): MeshData {
+    const cbor = utxo.output.plutusData;
+    if (cbor === undefined) {
+      throw new Error("The escrow UTxO does not carry an inline datum");
+    }
+    return deserializeDatum<MeshData>(cbor);
+  }
 }
