@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EscrowStateView, PaymentState } from 'alquiler-cardano-off-chain'
 
@@ -146,7 +146,9 @@ describe('TenantRoute', () => {
     render(<TenantRoute />)
 
     expect(await screen.findByText('Security deposit')).toBeTruthy()
-    expect(await screen.findByText('active')).toBeTruthy()
+    expect(
+      await screen.findByText('Locked', { selector: '.status-badge' }),
+    ).toBeTruthy()
     // The amount is split into a value and a unit for typography, so match
     // the element's full text rather than its direct text nodes.
     expect(
@@ -163,7 +165,7 @@ describe('TenantRoute', () => {
     render(<TenantRoute />)
 
     expect(
-      await screen.findByText(/This wallet is not the tenant of this schedule/),
+      await screen.findByText(/This wallet is not the tenant/),
     ).toBeTruthy()
     const button = screen.getByRole('button', { name: /Pay/ })
     expect((button as HTMLButtonElement).disabled).toBe(true)
@@ -197,5 +199,22 @@ describe('TenantRoute', () => {
     expect(mocks.paymentContract.registerPayment).toHaveBeenCalled()
     expect(mocks.built.sign).toHaveBeenCalled()
     expect(await screen.findByText(/Payment submitted/)).toBeTruthy()
+  })
+
+  it('explains a term on keyboard focus and closes on Escape', async () => {
+    render(<TenantRoute />)
+
+    // The trigger is icon-only, so its accessible name carries the question.
+    const trigger = await screen.findByRole('button', {
+      name: /What does append-only history mean\?/,
+    })
+    act(() => trigger.focus())
+
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toContain('cannot be changed or removed')
+    expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
   })
 })

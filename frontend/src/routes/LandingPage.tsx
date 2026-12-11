@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 
+import InfoHint from '../components/InfoHint.tsx'
 import {
   ArrowRightIcon,
   FlagIcon,
@@ -24,6 +25,7 @@ export default function LandingPage() {
               <span className="net-chip__dot" aria-hidden="true" />
               {DEPLOYMENT.network}
             </span>
+            <InfoHint term="preprod" />
             Cardano rental escrow
           </p>
           <h1 className="hero__title">
@@ -32,9 +34,9 @@ export default function LandingPage() {
             proves itself<span className="hero__dot">.</span>
           </h1>
           <p className="hero__lede">
-            A security deposit locked in a Plutus script. A rent ledger that
-            only grows. Two parties and an arbiter — nobody in the middle
-            holding the money.
+            A security deposit locked by a contract, not a person. A rent
+            history that only grows. Two of three signatures settle a dispute —
+            tenant, landlord, arbiter — and nobody in the middle holds the money.
           </p>
           <div className="hero__actions">
             <Link className="btn btn--primary btn--large" to="/tenant">
@@ -52,12 +54,15 @@ export default function LandingPage() {
               <dd>{DEPLOYMENT.network}</dd>
             </div>
             <div>
-              <dt>Quorum</dt>
-              <dd>2 of 3</dd>
+              <dt>Signatures</dt>
+              <dd>
+                2 of 3
+                <InfoHint term="quorum" />
+              </dd>
             </div>
             <div>
-              <dt>Ledger</dt>
-              <dd>append-only</dd>
+              <dt>Receipts</dt>
+              <dd>permanent</dd>
             </div>
           </dl>
         </div>
@@ -71,7 +76,7 @@ export default function LandingPage() {
           <span className="vault__core">
             <ShieldIcon size={34} />
             <span className="vault__value">2-of-3</span>
-            <span className="vault__label">quorum</span>
+            <span className="vault__label">must sign</span>
           </span>
         </div>
       </section>
@@ -86,17 +91,17 @@ export default function LandingPage() {
           </div>
           <h2 className="role-card__title">Tenant</h2>
           <p className="role-card__text">
-            Pay rent with one signature and watch the deposit's state as it
-            moves on chain.
+            Pay rent with one signature and follow the deposit's state, live
+            from Cardano.
           </p>
           <ul className="role-card__list">
             <li>
               <ReceiptIcon size={14} />
-              Installment receipts, append-only
+              Rent receipts, permanent once written
             </li>
             <li>
               <ShieldIcon size={14} />
-              Deposit state, read from {DEPLOYMENT.network}
+              Deposit state, live from {DEPLOYMENT.network}
             </li>
           </ul>
           <span className="role-card__cta">
@@ -114,17 +119,17 @@ export default function LandingPage() {
           </div>
           <h2 className="role-card__title">Landlord</h2>
           <p className="role-card__text">
-            See every lease that names you, and build the two-signature
+            See every lease that names you and prepare the two-signature
             transaction that settles the deposit.
           </p>
           <ul className="role-card__list">
             <li>
               <ShieldIcon size={14} />
-              Escrow and schedule in one index
+              Deposit and rent schedule in one place
             </li>
             <li>
               <KeyIcon size={14} />
-              Unsigned CBOR for the second key
+              A transaction the other party co-signs
             </li>
           </ul>
           <span className="role-card__cta">
@@ -137,14 +142,14 @@ export default function LandingPage() {
       <section className="flow-section" aria-labelledby="flow-heading">
         <div className="flow-head">
           <div>
-            <p className="eyebrow">The escrow</p>
+            <p className="eyebrow">The contract</p>
             <p className="flow-lede">
-              One script holds the deposit; one schedule records the rent.
-              Both answer to the same two signatures.
+              One contract holds the deposit; one schedule records the rent.
+              Neither can be changed by a single person.
             </p>
           </div>
           <h2 className="flow-title" id="flow-heading">
-            Money moves only when the protocol says so.
+            Money moves only when the rules say so.
           </h2>
         </div>
         <ol className="flow">
@@ -152,39 +157,39 @@ export default function LandingPage() {
             <span className="flow__index">01</span>
             <h3 className="flow__title">Deposit</h3>
             <p className="flow__text">
-              The tenant locks the deposit at the escrow address. It is held by
-              the script, not by a person.
+              The tenant locks the deposit in the contract. It is held by code,
+              not by a person.
             </p>
           </li>
           <li className="flow__step">
             <span className="flow__index">02</span>
             <h3 className="flow__title">Live</h3>
             <p className="flow__text">
-              Rent is paid into a schedule that only appends. Receipts cannot
-              be edited or removed.
+              Each payment is added to a schedule that only grows. Receipts
+              cannot be edited or removed.
             </p>
           </li>
           <li className="flow__step">
             <span className="flow__index">03</span>
             <h3 className="flow__title">Dispute</h3>
             <p className="flow__text">
-              Either party can open a dispute without moving funds. The escrow
-              changes state, not hands.
+              Either party can open a dispute without moving funds. The deposit
+              stays where it is.
             </p>
           </li>
           <li className="flow__step">
             <span className="flow__index">04</span>
             <h3 className="flow__title">Settle</h3>
             <p className="flow__text">
-              Release, refund, or the arbiter resolves. The protocol counts two
-              signatures, always.
+              Release, refund, or the arbiter decides. The contract checks the
+              signatures before money moves.
             </p>
           </li>
         </ol>
         <p className="flow-note">
           <FlagIcon size={14} />
-          Split resolutions are out of scope by decision: one payout, one
-          winner, so the arbiter can force an outcome.
+          There is no split payout: the deposit goes to one side. That is what
+          lets the arbiter settle a tie at all.
         </p>
       </section>
     </div>

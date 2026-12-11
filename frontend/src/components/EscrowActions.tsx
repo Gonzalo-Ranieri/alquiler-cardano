@@ -5,10 +5,12 @@ import type { EscrowStateView } from 'alquiler-cardano-off-chain'
 import CopyButton from './CopyButton.tsx'
 import DownloadButton from './DownloadButton.tsx'
 import ErrorSummary from './ErrorSummary.tsx'
+import InfoHint from './InfoHint.tsx'
 import Notice from './Notice.tsx'
 import {
   ArrowUpRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   FlagIcon,
   KeyIcon,
   ReceiptIcon,
@@ -20,6 +22,7 @@ import { createEscrowContract } from '../lib/contracts.ts'
 import { DEPLOYMENT } from '../lib/deployment.ts'
 import { describeTxError } from '../lib/errors.ts'
 import { isSamePaymentKey, paymentKeyOf } from '../lib/format.ts'
+import { isSettled } from '../lib/glossary.ts'
 
 // D1.2 — the escrow's write actions.
 //
@@ -127,11 +130,13 @@ export default function EscrowActions({
     }
   }
 
-  if (escrow.state === 'released' || escrow.state === 'refunded') {
+  if (isSettled(escrow.state)) {
     return (
       <Notice tone="info">
-        This escrow is {escrow.state}: it is over, and the protocol accepts no
-        further action on it.
+        {escrow.state === 'released'
+          ? 'This deposit was released to the landlord.'
+          : 'This deposit was refunded to the tenant.'}{' '}
+        The deposit is closed; the contract accepts no further actions.
       </Notice>
     )
   }
@@ -140,25 +145,72 @@ export default function EscrowActions({
     <div className="escrow-actions">
       <div className="section-head">
         <div>
-          <p className="section-head__eyebrow">Escrow controls</p>
-          <h4 className="section-head__title">Settle the deposit</h4>
+          <p className="section-head__eyebrow">Deposit controls</p>
+          <h4 className="section-head__title">
+            {escrow.state === 'in_dispute'
+              ? 'Decide where the deposit goes'
+              : 'Release, refund, or dispute the deposit'}
+          </h4>
         </div>
         <span className="chip chip--key">
           <KeyIcon size={13} />
-          2 signatures
+          Two signatures
+          <InfoHint term="quorum" />
         </span>
       </div>
 
       <p className="fine-print">
-        Every action here needs two signatures — the chain counts the
-        transaction&rsquo;s required signers, not the witnesses it carries. This
-        browser builds the transaction and signs with the connected key; the
-        other party signs the same body in their wallet and submits it.
+        Release and refund before the deadline need both parties. After the
+        deadline, the tenant can refund alone. A dispute is opened by either
+        party alone — the deposit stays locked — and resolved by any two of the
+        three, including whoever receives the money.
       </p>
+
+      <div>
+        <p className="label">How the two signatures happen</p>
+        <ol
+          className="how-steps"
+          aria-label="How a two-signature settlement happens"
+        >
+          <li>
+            <strong>Build.</strong> This page prepares the transaction. Nothing
+            is sent yet.
+          </li>
+          <li>
+            <strong>Sign.</strong> Your wallet adds your signature.
+          </li>
+          <li>
+            <strong>Co-sign.</strong> The other signer adds theirs to the same
+            transaction.
+          </li>
+          <li>
+            <strong>Send.</strong> It goes to Cardano, and the contract applies
+            the result.
+          </li>
+        </ol>
+      </div>
+
+      <details className="details">
+        <summary className="details__summary">
+          <span>How it works technically</span>
+          <ChevronDownIcon className="details__chevron" />
+        </summary>
+        <div className="details__body">
+          <p>
+            The contract counts the transaction&rsquo;s required signers
+            <InfoHint term="requiredSigner" />, not the witnesses it carries
+            <InfoHint term="witness" />: a key that signs only because it pays
+            the fee does not count toward the two. This page exports the
+            transaction as CBOR
+            <InfoHint term="cbor" />, a text format the other signer&rsquo;s
+            wallet can read. It carries no keys, so sharing it is safe.
+          </p>
+        </div>
+      </details>
 
       {!isParty && (
         <Notice tone="warn">
-          Connect the landlord or the tenant wallet to build this transaction.
+          Connect the landlord or the tenant wallet to start this transaction.
         </Notice>
       )}
 
@@ -231,7 +283,7 @@ export default function EscrowActions({
           autoFocus
         >
           <p>
-            Nothing was sent to the chain. The transaction is rebuilt from
+            Nothing was sent to Cardano. The transaction is rebuilt from
             scratch on the next attempt.
           </p>
         </ErrorSummary>
@@ -248,7 +300,7 @@ export default function EscrowActions({
                 {ACTION_LABELS[state.export.action]}
               </h5>
               <p className="tx-export__meta">
-                Unsigned transaction · tx{' '}
+                Prepared transaction · tx{' '}
                 <code title={state.export.txHash}>
                   {state.export.txHash.slice(0, 16)}…
                 </code>
@@ -262,19 +314,21 @@ export default function EscrowActions({
               }
             >
               {state.export.missing.length === 0
-                ? 'Ready to submit'
-                : 'Awaiting signature'}
+                ? 'Ready to send'
+                : 'One more signature'}
             </span>
           </div>
 
           <div className="signer-panel">
             <span className="signer-panel__label">
-              Signatures still needed
+              {state.export.missing.length === 0
+                ? 'Signatures'
+                : 'Still needs a signature from'}
             </span>
             {state.export.missing.length === 0 ? (
               <span className="signer-chip signer-chip--ok">
                 <CheckIcon size={13} />
-                none — ready to submit
+                none — ready to send
               </span>
             ) : (
               <ul className="signer-chips">
@@ -290,32 +344,32 @@ export default function EscrowActions({
 
           <div className="cbor-frame">
             <div className="cbor-frame__bar">
-              <span className="cbor-frame__tag">CBOR · HEX</span>
+              <span className="cbor-frame__tag">TRANSACTION · TEXT</span>
               <span className="cbor-frame__meta">
                 {state.export.cbor.length} chars
               </span>
             </div>
             <pre
               className="cbor"
-              aria-label="The unsigned transaction, in CBOR hex"
+              aria-label="The transaction to co-sign, in CBOR hex"
             >
               {state.export.cbor}
             </pre>
           </div>
 
           <div className="action-row">
-            <CopyButton text={state.export.cbor} label="Copy CBOR" />
+            <CopyButton text={state.export.cbor} label="Copy transaction" />
             <DownloadButton
               text={state.export.cbor}
               fileName={`${state.export.action}-${state.export.txHash.slice(0, 16)}.cbor.hex`}
-              label="Download CBOR"
+              label="Download transaction"
             />
           </div>
 
           <p className="fine-print">
-            Send the CBOR above to the other signer: they sign it in a CIP-30
-            wallet (a partial signature) and submit the signed transaction.
-            Sharing the body is safe — it carries no key.
+            {state.export.missing.length === 0
+              ? 'Your signature is on it and no other signature is needed. The transaction is complete and can be submitted as it is.'
+              : 'Your signature is already on it. Send it to the other signer: they add theirs in their wallet and submit it. It contains no keys, so sharing it is safe.'}
           </p>
         </div>
       )}
