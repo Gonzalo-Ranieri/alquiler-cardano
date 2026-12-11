@@ -37,13 +37,29 @@ the two-of-three dispute quorum. See [`dispute.md`](dispute.md).
 
 | Redeemer | Precondition | Rule enforced |
 |---|---|---|
-| `ReleaseToLandlord` | `datum.state == Active` | Both landlord and tenant sign the transaction ("agreed condition" — there is no on-chain damages oracle, so the only form of agreement the chain can check is mutual consent), **and** the landlord is paid at least `deposit_amount` lovelace (summed across all outputs to the landlord's address). |
-| `RefundToTenant` | `datum.state == Active` | The tenant signs, **and** either (a) the transaction's validity range is entirely after `datum.deadline` (the lease has run its course — the undisputed default) or (b) the landlord also signs (an early refund both parties agree to — the "cancellation / early-breach condition"), **and** the tenant is paid at least `deposit_amount` lovelace. |
+| `ReleaseToLandlord` | `datum.state == Active` | Both landlord and tenant sign the transaction ("agreed condition" — there is no on-chain damages oracle, so the only form of agreement the chain can check is mutual consent), **and** the landlord is paid at least `deposit_amount` lovelace by outputs tagged with this escrow's own reference (see "Payouts are scoped to the spent escrow UTxO" below). |
+| `RefundToTenant` | `datum.state == Active` | The tenant signs, **and** either (a) the transaction's validity range is entirely after `datum.deadline` (the lease has run its course — the undisputed default) or (b) the landlord also signs (an early refund both parties agree to — the "cancellation / early-breach condition"), **and** the tenant is paid at least `deposit_amount` lovelace by outputs tagged with this escrow's own reference. |
 | `Deposit` | — | Always rejected as a spend redeemer. See "Why `Deposit` is not a spend check" below — creating the escrow output doesn't spend anything at this script, so there is nothing for this validator to gate. |
 | `StartDispute` | `datum.state == Active` | The landlord **or** the tenant signs, **and** exactly one output sits at the spent input's script address, carries at least the spent value, and carries an inline `EscrowDatum` equal to the old one with `state = InDispute`. No funds leave the script address. |
-| `ResolveDispute { to_landlord }` | `datum.state == InDispute` | At least **two** of {landlord, tenant, arbiter} are among the transaction's required signers (counted over distinct parties), **and** the recipient is one of them — the landlord when `to_landlord` is true, the tenant when it is false — **and** the recipient is paid at least `deposit_amount`. |
+| `ResolveDispute { to_landlord }` | `datum.state == InDispute` | At least **two** of {landlord, tenant, arbiter} are among the transaction's required signers (counted over distinct parties), **and** the recipient is one of them — the landlord when `to_landlord` is true, the tenant when it is false — **and** the recipient is paid at least `deposit_amount` by outputs tagged with this escrow's own reference. |
 
 The dispute rules are specified in full in [`dispute.md`](dispute.md).
+
+### Payouts are scoped to the spent escrow UTxO
+
+`ReleaseToLandlord`, `RefundToTenant` and `ResolveDispute` all pay through
+the same `paid_to` check, and that check only counts an output toward the
+required payout if it is **both** addressed to the right party **and**
+carries an inline datum equal to `own_ref` — the `OutputReference` of the
+escrow UTxO this validator invocation is spending. This mirrors
+[`payment.md`](payment.md)'s invariant 9, "Schedule-scoped rent": without
+the tag, a single transaction that spends several `deposit_escrow` UTxOs at
+once (the ledger invokes the validator once per spent input, sharing one
+transaction body — and therefore one set of outputs — across every call)
+could let one payout output satisfy more than one escrow. Tagging the
+payout to its own escrow's reference closes that gap; it does not change
+who may be paid or how much — only that the payout counted must actually be
+the one meant for this escrow.
 
 ### Why `Deposit` is not a spend check
 
@@ -66,6 +82,11 @@ builds the output. It is intentionally **not** wired into the validator's
 - A deposit can only ever be paid out once: `ReleaseToLandlord` and
   `RefundToTenant` both consume the one UTxO carrying the `EscrowDatum`, so
   after either succeeds there is no `Active` UTxO left to pay out again.
+  This holds per escrow even when several escrows are spent in the same
+  transaction: each payout output must be tagged with its own escrow's
+  `OutputReference` (see "Payouts are scoped to the spent escrow UTxO"
+  above), so a single output cannot be counted toward more than one
+  escrow's payout.
 - The deposit can never be released to one party without either that
   party's lease having ended (refund only) or both parties' consent
   (release, or an early refund) — i.e. no unilateral seizure by the
