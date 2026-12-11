@@ -185,10 +185,10 @@ Status, and what's still blocked on a human, is in
 on-chain blueprint builds and all 109 Aiken tests pass; the arbiter key
 decision (open in a previous lane) is made; the `deposit_escrow` (B1 + B3)
 script address below is derived offline from that key and independently
-reproducible. **The first real `createDeposit` has been submitted to
-preprod** (via Demeter) — see the "Preprod tx" column below. `payment_schedule`
-(B2) is still an open `<!-- TODO -->`: its address/policy ID only exist once
-someone submits a real `create-schedule` transaction.
+reproducible. **Both the first real `createDeposit` and the first real
+`createSchedule` have been submitted to preprod** (via Demeter) — see the
+"Preprod tx" columns below. D3a is done; D3b (documenting it, this section)
+is this commit.
 
 Reproduce the deployment from a machine with normal internet access:
 
@@ -234,7 +234,7 @@ mainnet deployment if Gonzalo/Juan want a different arbiter.
 | Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
 |---|---|---|---|---|
 | `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
-| `payment_schedule` (B2, mint) + `payment` (spend) | n/a until a schedule is created | `<!-- TODO: policy ID + address depend on the seed UTxO of the actual create-schedule tx — see docs/d3a-preprod-deploy.md -->` | `<!-- TODO -->` | `<!-- TODO -->` |
+| `payment_schedule` (B2, mint) + `payment` (spend) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
 built blueprint and the arbiter key hash above (`applyParamsToScript`, the
