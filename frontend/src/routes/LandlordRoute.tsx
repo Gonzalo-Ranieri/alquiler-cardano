@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 
 import EmptyState from '../components/EmptyState.tsx'
 import ErrorSummary from '../components/ErrorSummary.tsx'
+import EscrowActions from '../components/EscrowActions.tsx'
 import LoadingState from '../components/LoadingState.tsx'
 import StatusBadge, { type BadgeTone } from '../components/StatusBadge.tsx'
 import WalletConnect from '../components/WalletConnect.tsx'
@@ -41,6 +42,7 @@ type Lease = {
   tone: BadgeTone
   facts: { label: string; value: ReactNode }[]
   body?: ReactNode
+  actions?: ReactNode
 }
 
 const ESCROW_TONES: Record<string, BadgeTone> = {
@@ -94,6 +96,14 @@ export default function LandlordRoute() {
             value: shortAddress(data.escrow.tenant),
           },
         ],
+        actions: (
+          <EscrowActions
+            escrow={data.escrow}
+            connection={connection.connection}
+            wallet={connectedWallet}
+            address={address}
+          />
+        ),
       })
     }
 
@@ -125,7 +135,8 @@ export default function LandlordRoute() {
     }
 
     return found
-  }, [lease.data])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lease.data, connection.connection, connectedWallet, address])
 
   const isLandlord =
     lease.data !== undefined &&
@@ -208,6 +219,7 @@ export default function LandlordRoute() {
                       ))}
                     </dl>
                     {item.body}
+                    {item.actions}
                   </li>
                 ))}
               </ul>

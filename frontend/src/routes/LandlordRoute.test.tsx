@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { EscrowStateView, PaymentState } from 'alquiler-cardano-off-chain'
 
@@ -14,6 +14,18 @@ const mocks = vi.hoisted(() => {
     'addr_test1qz9gpa3gc5fek7q04sp2kku4d9k3parsyu2wgpyy87zsjz8upm6aehjft43dgcwxpxp42vfvlaq9v5cg6w78gzv687hq86kugr'
   const landlordAddress =
     'addr_test1qqgrc8dcvz0jykp4xxgx3dg5quy55pr5n4xdzxqu0x6hp4x9e6h6rgu5zatqu2rarnu34dwdejnwt34tjrv8q7ml6akqg0dtyf'
+
+  // The tenant's key hash: the signature a release is still missing.
+  const tenantKeyHash =
+    '8a80f628c5139b780fac02ab5b95696d10f4702714e404843f850908'
+
+  const built = {
+    txHash: 'e'.repeat(64),
+    partialTx: 'deadbeef',
+    sign: vi.fn(),
+    missing: [{ keyHash: tenantKeyHash, roles: [] }],
+  }
+  built.sign.mockResolvedValue(built)
 
   const paymentState: PaymentState = {
     tenant: tenantAddress,
@@ -53,6 +65,7 @@ const mocks = vi.hoisted(() => {
   return {
     tenantAddress,
     landlordAddress,
+    built,
     paymentState,
     escrowState,
     walletState: {
@@ -72,6 +85,10 @@ const mocks = vi.hoisted(() => {
       readEscrowState: vi.fn(
         async (): Promise<EscrowStateView | undefined> => escrowState,
       ),
+      release: vi.fn(async () => built),
+      refund: vi.fn(async () => built),
+      startDispute: vi.fn(async () => built),
+      resolveDispute: vi.fn(async () => built),
     },
     paymentContract: {
       getScripts: vi.fn(() => ({
@@ -152,5 +169,26 @@ describe('LandlordRoute', () => {
     expect(
       await screen.findByText(/This wallet is not the landlord of these leases/),
     ).toBeTruthy()
+  })
+
+  it('builds the transaction an action needs and exports it unsigned', async () => {
+    mocks.escrowContract.readEscrowState.mockResolvedValueOnce({
+      ...mocks.escrowState,
+      state: 'active',
+    })
+    render(<LandlordRoute />)
+
+    const button = await screen.findByRole('button', {
+      name: 'Release to landlord',
+    })
+    fireEvent.click(button)
+
+    await waitFor(() =>
+      expect(mocks.escrowContract.release).toHaveBeenCalled(),
+    )
+    expect(mocks.built.sign).toHaveBeenCalled()
+    // The CBOR the other party signs, and who still has to sign it.
+    expect(await screen.findByText('deadbeef')).toBeTruthy()
+    expect(screen.getByText(/the tenant/)).toBeTruthy()
   })
 })

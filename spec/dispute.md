@@ -181,6 +181,40 @@ and `PaymentContract.validateTerms`. The one that matters most:
 a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got 1
 ```
 
+## The write flow in the frontend (D1.2)
+
+Releasing, refunding and resolving all need **two** signatures on the same
+transaction body: the quorum counts the transaction's *required signers*, and
+the ledger refuses a transaction whose declared signers have not signed
+(invariants 4 and 5 above). A browser holds one CIP-30 wallet at a time, so a
+one-click button cannot exist without lying about what happened.
+
+The dashboard therefore **builds and exports**:
+
+1. The browser builds the transaction with the off-chain builder and signs it
+   with the connected wallet — a partial signature, the only one it can give.
+2. It shows the transaction's CBOR (the hex a CIP-30 wallet's `signTx` takes)
+   and who is still missing a signature, by name: the landlord, the tenant or
+   the arbiter.
+3. The other party signs that same body in their own wallet and submits it.
+
+What this implies for the demo:
+
+- **It needs two wallets and two devices** (or one device and one exported
+  file). Nothing is lost between them: it is the same body, and the second
+  signature completes it.
+- **The tenant's rent payment is the exception**: `RegisterPayment` needs one
+  signature, so the tenant screen signs and submits it in the browser, end to
+  end.
+- **The exported artifact is a transaction body, not a file to run**: whoever
+  signs it is signing a transaction that pays the deposit to the party the
+  dashboard named — so the dashboard has to say which one, and it does.
+
+This is a deliberate trade-off. Two wallets in one browser, each adding its
+own witness to a re-serialized transaction, is possible but depends on how the
+wallets re-serialize the body; and it hides from the audience the very thing
+the protocol is about — that the money only moves when the parties agree.
+
 ## Out of scope
 
 - **The payment schedule.** `payment.ak`'s `StartDispute` stays a rejected
