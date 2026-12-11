@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork } from "./node.js";
 import { PaymentContract } from "./payment.js";
+import { fundAddress } from "./test-support/funding.js";
 
 // API-level devnet exercise (not just the happy path): the public
 // PaymentContract surface plus the on-chain guards that only a real ledger
@@ -143,10 +144,10 @@ async function mintTestAsset(
       await bystanderWallet.init();
       const bystander = await bystanderWallet.getChangeAddress();
 
-      await provider.addressTopup(tenant, "10");
-      await provider.addressTopup(tenant, "10000");
-      await provider.addressTopup(bystander, "10");
-      await provider.addressTopup(bystander, "1000");
+      await fundAddress(provider, tenant, "10");
+      await fundAddress(provider, tenant, "10000");
+      await fundAddress(provider, bystander, "10");
+      await fundAddress(provider, bystander, "1000");
       await poll(() => provider.fetchAddressUTxOs(tenant), (u) => u.length >= 2);
       await poll(
         () => provider.fetchAddressUTxOs(bystander),

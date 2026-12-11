@@ -8,6 +8,7 @@ import { hasBundledBlueprint } from "./contract.js";
 import { DepositEscrowContract } from "./escrow.js";
 import { resolveNetwork } from "./node.js";
 import { PaymentContract } from "./payment.js";
+import { fundAddress } from "./test-support/funding.js";
 
 // Staging-integration-audit (test/staging-integration-audit): a single devnet
 // session exercising one lease's deposit escrow AND periodic-payment schedule
@@ -121,8 +122,8 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       await landlordWallet.init();
       const landlordAddress = await landlordWallet.getChangeAddress();
 
-      await provider.addressTopup(tenantAddress, "10"); // collateral
-      await provider.addressTopup(tenantAddress, "10000"); // funds
+      await fundAddress(provider, tenantAddress, "10"); // collateral
+      await fundAddress(provider, tenantAddress, "10000"); // funds
       await poll(
         () => provider.fetchAddressUTxOs(tenantAddress),
         (utxos) => utxos.length >= 2,

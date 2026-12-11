@@ -56,6 +56,18 @@ just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
 ```
 
+`just test` runs the frontend's suite too (Vitest), so the aggregate gate
+covers every component in the repo. If your environment cannot install the
+frontend's dependencies, run the components separately instead — the
+aggregates are conveniences, not the only way:
+
+```bash
+just build-on-chain && just test-on-chain
+just build-off-chain && just test-off-chain
+just -f frontend/Justfile build && just -f frontend/Justfile test
+just test-integration
+```
+
 ## Branching workflow
 
 Each ticket is developed on its own branch and only merges into `staging` once tested; `staging` only merges into `master` once both of our lanes converge there and the full suite passes together. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow and branch naming convention.
@@ -212,11 +224,15 @@ npx tsx off-chain/src/cli.ts status            # confirms env + blueprint are re
 > same one you're passing as `landlordAddress` — `assertValidInitialDeposit`
 > rejects that, by design (`EscrowDatum.landlord != EscrowDatum.tenant`).
 
-### Demo wallets (preprod/preview, testnet-only, unfunded as of this branch)
+### Demo wallets (preprod/preview, testnet-only)
 
 Generated offline with `off-chain/scripts/gen-wallet.mjs`. Mnemonics are
 **not** in this repo (never are) — only the public payment key hashes and
-testnet addresses, which are safe to publish.
+testnet addresses, which are safe to publish. The **tenant** wallet is
+funded: it signed the `createDeposit` transaction below. The landlord and
+arbiter wallets have not been funded — the landlord needs no funds (it is the
+payout recipient, not the signer) and the arbiter is only needed for a
+resolution the two parties cannot agree on.
 
 | Role | Address (testnet) | Payment key hash |
 |------|---|---|

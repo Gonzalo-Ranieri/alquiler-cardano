@@ -120,6 +120,12 @@ concrete steps for the next lane, is
   funds**: the successor output has to sit at the escrow's own address, carry at
   least the spent value, and carry the same datum with the state changed.
   `ResolveDispute` pays the whole deposit to one party.
+- **Payouts are scoped to the escrow that pays them.** `paid_to` counts an
+  output toward the payout only when it is addressed to the party **and** carries
+  `InlineDatum(own_ref)` — the escrow's own `OutputReference`. Every payout
+  output therefore has to be tagged with it, the same way the payment protocol
+  tags rent with the schedule's reference. One payout cannot satisfy two
+  escrows.
 
 ### What changed off chain
 
@@ -153,17 +159,28 @@ concrete steps for the next lane, is
 
 ### Still open — decide before the final commit
 
-- **The deployment's arbiter.** Nothing is deployed yet, so choosing it is free
-  today and expensive after D3a. Pick the key hash once and use it everywhere.
-- **Double satisfaction.** The escrow's `paid_to` is not tagged with the
-  escrow's own `OutputReference`, so one payout to the landlord can satisfy two
-  escrows at once — the payment validator prevents this by tagging rent with
-  the schedule's reference, the escrow does not. **Not fixed on purpose:** it is
-  validator logic, not a test fix, and it lands with the escrow validator
-  work. The same gap applies to `ResolveDispute`.
-- **A split resolution** (damages) is out of scope: the whole deposit goes to
-  one side. A split pays both parties, so both would have to sign, and the
-  arbiter could no longer force an outcome.
+- **A split resolution** (damages) is out of scope **by decision**, not by
+  oversight: the whole deposit goes to one side. A split pays both parties, so
+  both would have to sign, and the arbiter could no longer force an outcome.
+  Revisit it only if the demo needs a damages breakdown.
+
+### Already decided — do not re-open
+
+- **The deployment's arbiter.** Decided: payment key hash
+  `1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6`, a throwaway
+  key distinct from the landlord and tenant demo wallets. It is the
+  `deposit_escrow` validator parameter, so it fixes the escrow's script address
+  (`addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw`, script
+  hash `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8`). **Changing
+  it changes the address and invalidates the registered preprod transaction** —
+  revisit only before a mainnet deployment, and then everything derived from it
+  has to be recomputed.
+- **Double satisfaction — fixed.** The escrow's `paid_to` now counts an output
+  toward the payout only when it is addressed to the party **and** carries
+  `InlineDatum(own_ref)`, the escrow's own `OutputReference`. That is what
+  `payment.ak`'s `paid_to_landlord` has always done, and it is what stops one
+  payout from satisfying two escrows at once. It applies to
+  `ReleaseToLandlord`, `RefundToTenant` **and** `ResolveDispute`.
 
 ## Gotchas
 
