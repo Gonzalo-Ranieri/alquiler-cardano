@@ -1,15 +1,19 @@
 import {
+  applyParamsToScript,
   BuiltTx,
-  core,
+  builtinByteString,
   Data,
   deserializeAddress,
   deserializeDatum,
   guard,
   IFetcher,
   ISubmitter,
+  mBool,
+  mConStr,
   mConStr0,
   mConStr1,
   mConStr2,
+  mConStr3,
   mPubKeyAddress,
   NetworkInput,
   output,
@@ -21,12 +25,20 @@ import {
 } from "@meshsdk/core";
 
 import { Blueprint, bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./contract.js";
+import {
+  decodeAddress,
+  fieldsOf,
+  intOf,
+  isConstr,
+  toBuilderData,
+  type MeshData,
+} from "./plutus-data.js";
 
-// Off-chain builders for the deposit-escrow protocol: "create deposit" (ticket
-// C1.1) and the release/refund transactions that close out its lifecycle
-// (ticket C1.2, Phase 2 — off-chain builders). Framework-agnostic (no
-// Node-only dependencies), like contract.ts, so it is safe to import from a
-// frontend too.
+// Off-chain builders for the deposit-escrow protocol, the whole lifecycle:
+// "create deposit" (ticket C1.1), the release/refund transactions that close it
+// out (ticket C1.2), and the dispute flow that settles what the other two
+// cannot (ticket B3). Framework-agnostic (no Node-only dependencies), like
+// contract.ts, so it is safe to import from a frontend too.
 //
 // The `deposit_escrow` spending validator (ticket B1.2) deliberately does NOT
 // gate deposit creation as a spend check — see that module's doc comment, "Why
@@ -48,6 +60,26 @@ import { Blueprint, bundledBlueprint, findValidator, LANGUAGE_VERSION } from "./
 // evaluates the script locally before balancing, so a rejected redeemer
 // surfaces as a thrown `TxBuildError`/`ScriptEvaluationError` from `build()`
 // itself, not as a cryptic failure after submission.
+//
+// `startDispute` and `resolveDispute` (ticket B3) add the escape hatch for the
+// cases mutual consent cannot settle: opening a dispute freezes the deposit in
+// place, and a two-of-three quorum (landlord, tenant, arbiter) decides where it
+// goes. See `spec/dispute.md`.
+//
+// ## The arbiter is a deployment constant
+//
+// The validator is parameterised with the arbiter's key hash, so the escrow's
+// script address depends on it. A contract that does not apply the parameter
+// derives a different address than the chain runs, and the deposit locks where
+// nobody can spend it from — which is why the constructor takes the hash and
+// validates it before deriving anything.
+//
+// ## The quorum counts declared signers
+//
+// Both dispute builders declare their parties with `guard.pubKey`, which writes
+// `required_signers` into the body. A party that signs only because it owns an
+// input it spends (the fee payer, typically) is **not** in that set and does
+// not count toward the quorum. Do not infer the quorum from the witnesses.
 
 /** Find the `deposit_escrow` spending validator's compiled code in a blueprint. */
 export function getDepositEscrowValidator(blueprint: Blueprint): string {
@@ -55,11 +87,27 @@ export function getDepositEscrowValidator(blueprint: Blueprint): string {
 }
 
 /**
- * The `deposit_escrow` validator's compiled code, from the blueprint bundled at
- * build time. Throws if none was bundled — build the on-chain component and
- * run the off-chain `just build` first.
+ * Apply the arbiter's key hash to the `deposit_escrow` spending validator.
+ *
+ * The arbiter is a *deployment constant* of the validator — the third party of
+ * the two-of-three dispute quorum — not a field of the datum. Keeping it out
+ * of the datum is what stops whoever creates the escrow from choosing the
+ * third party of their own dispute.
  */
-export function getBundledDepositEscrowValidator(): string {
+export function getDepositEscrowScript(blueprint: Blueprint, arbiterKeyHash: string): string {
+  return applyParamsToScript(
+    getDepositEscrowValidator(blueprint),
+    [builtinByteString(arbiterKeyHash)],
+    "JSON",
+  );
+}
+
+/**
+ * The `deposit_escrow` validator's compiled code, with the arbiter applied,
+ * from the blueprint bundled at build time. Throws if none was bundled — build
+ * the on-chain component and run the off-chain `just build` first.
+ */
+export function getBundledDepositEscrowScript(arbiterKeyHash: string): string {
   if (bundledBlueprint === null) {
     throw new Error(
       "No blueprint was bundled into this build. Build the on-chain component " +
@@ -67,7 +115,18 @@ export function getBundledDepositEscrowValidator(): string {
         "off-chain `just build`.",
     );
   }
-  return getDepositEscrowValidator(bundledBlueprint);
+  return getDepositEscrowScript(bundledBlueprint, arbiterKeyHash);
+}
+
+/**
+ * The arbiter's key hash: 28 bytes of hex. It is public information — the
+ * arbiter signs with its own wallet, out of band — but a malformed value
+ * would silently produce a script address nobody can spend from.
+ */
+export function assertValidArbiterKeyHash(arbiterKeyHash: string): void {
+  if (!/^[0-9a-fA-F]{56}$/.test(arbiterKeyHash)) {
+    throw new Error("arbiterKeyHash must be 28 bytes of hex");
+  }
 }
 
 /**
@@ -83,13 +142,20 @@ export type DepositEscrowContractInput = {
   /**
    * The wallet that pays fees/collateral for a built transaction and signs it
    * as one of its required signers: the tenant for `createDeposit` (it also
-   * funds the deposit). For `release`/`refund` either party's wallet may be
-   * used here — whichever is initiating the transaction; the other required
-   * signer (per `spec/escrow.md`) co-signs the returned `BuiltTx` — e.g.
+   * funds the deposit). For `release`/`refund`/`startDispute`/`resolveDispute`
+   * either party's wallet may be used here — whichever is initiating the
+   * transaction; the other required signer (per `spec/escrow.md` and
+   * `spec/dispute.md`) co-signs the returned `BuiltTx` — e.g.
    * `await built.sign({ signers: otherPartyWallet, partial: true })` — before
    * `built.submit()`.
    */
   wallet: TxWallet;
+  /**
+   * The arbiter's key hash (28 bytes of hex) — the deployment constant that
+   * fixes the third party of the two-of-three dispute quorum. Public, never a
+   * secret: the arbiter signs with its own wallet, out of band.
+   */
+  arbiterKeyHash: string;
 };
 
 export type CreateDepositParams = {
@@ -162,108 +228,78 @@ export function buildInitialDatum(params: CreateDepositParams, tenantAddress: st
   ]);
 }
 
-// --------------------------- Datum decoding (C1.2) ----------------------------
+// --------------------------- Datum decoding -----------------------------------
 //
-// `release`/`refund` need the landlord/tenant addresses and current state out
-// of the escrow UTxO's inline datum to build their outputs, redeemers and
-// required-signer guards. Mirrors payment.ts's own MeshData decode helpers
-// (`fieldsOf`/`intOf`/`bytesOf`/`decodeAddress`) for the same reason: Mesh
-// deserializes an inline datum into `{ constructor, fields }` / `{ int }` /
-// `{ bytes }` nodes, not the builder's own `Data` shape, so decoding needs its
-// own small reader. `EscrowDatum`'s `Address` fields share the exact
-// `cardano/address.Address` shape payment.ts's `addressData`/`decodeAddress`
-// already handle, just reached from the other direction here (`mPubKeyAddress`
-// at encode time in `addressToPlutusData` above, rather than a hand-built
-// `Data` literal) — the two are byte-for-byte the same Plutus data layout.
-
-type MeshConstr = { constructor: bigint; fields: MeshData[] };
-type MeshData = MeshConstr | { int: bigint } | { bytes: string } | { list: MeshData[] };
-
-function isConstr(data: MeshData): data is MeshConstr {
-  return "constructor" in data && "fields" in data;
-}
-
-function fieldsOf(data: MeshData): MeshData[] {
-  if (isConstr(data)) return data.fields;
-  throw new Error("Expected a constructor in Plutus data");
-}
-
-function intOf(data: MeshData): bigint {
-  if ("int" in data) return data.int;
-  throw new Error("Expected an integer in Plutus data");
-}
-
-function bytesOf(data: MeshData): string {
-  if ("bytes" in data) return data.bytes;
-  throw new Error("Expected bytes in Plutus data");
-}
+// `release`/`refund`/`startDispute`/`resolveDispute` need the landlord/tenant
+// addresses and the current state out of the escrow UTxO's inline datum to
+// build their outputs, redeemers and required-signer guards.
+//
+// The Plutus data codec itself lives in `plutus-data.ts`, shared with the
+// payment protocol: Aiken's `Address`, `Bool` and `Option` encode the same way
+// in both, so one codec is safer than two that have to be kept in step. It also
+// means this module no longer carries a second copy of it (the one C1.2 added
+// alongside the one that was already here).
 
 /**
- * Decode a `cardano/address.Address` Plutus-data node back to a bech32
- * address: `Constr 0 [payment_credential, stake_credential]`, where
- * `stake_credential` is `None` (`Constr 1 []`) or `Some(Inline(credential))`
- * (`Constr 0 [Constr 0 [credential]]`), and a credential is a verification key
- * (`Constr 0 [hash]`) or a script (`Constr 1 [hash]`). Only a verification-key
- * payment credential is expected here — `addressToPlutusData` above never
- * encodes a script-controlled landlord/tenant (see `spec/escrow.md`, "Actors")
- * — but the stake part may be a key or a script either way.
+ * The escrow's lifecycle state. `in_dispute` is the contested state: the
+ * deposit stays locked and only the two-of-three quorum can move it (see
+ * `spec/dispute.md`).
  */
-function decodeAddress(data: MeshData, networkId: number): string {
-  const [payment, stake] = fieldsOf(data);
-  const paymentFields = fieldsOf(payment!);
-  const paymentHash = bytesOf(paymentFields[0]!);
-  if (isConstr(payment!) && payment.constructor === 1n) {
-    throw new Error(
-      `Expected a key-based payment credential (got a script hash ${paymentHash}); ` +
-        'only key-based landlord/tenant addresses are supported (see spec/escrow.md).',
-    );
-  }
+export type EscrowState = "active" | "released" | "refunded" | "in_dispute";
 
-  let stakeCredentialHash: string | undefined;
-  let stakeScriptCredentialHash: string | undefined;
-  if (isConstr(stake!) && stake.constructor === 0n) {
-    const inline = fieldsOf(stake!)[0]!;
-    const credential = fieldsOf(inline)[0]!;
-    const hash = bytesOf(fieldsOf(credential)[0]!);
-    if (isConstr(credential) && credential.constructor === 1n) {
-      stakeScriptCredentialHash = hash;
-    } else {
-      stakeCredentialHash = hash;
-    }
-  }
-
-  return core.serializeAddress(
-    { pubKeyHash: paymentHash, stakeCredentialHash, stakeScriptCredentialHash },
-    networkId,
-  );
-}
-
-/** Mirrors `EscrowState` in `escrow.ak`: `Active | Released | Refunded | InDispute`, in that constructor order. */
-export type EscrowState = "Active" | "Released" | "Refunded" | "InDispute";
-
-const ESCROW_STATES: readonly EscrowState[] = ["Active", "Released", "Refunded", "InDispute"];
-
-function decodeEscrowState(data: MeshData): EscrowState {
-  if (!isConstr(data)) throw new Error("Expected an EscrowState constructor");
-  const state = ESCROW_STATES[Number(data.constructor)];
-  if (state === undefined) {
-    throw new Error(`Unknown EscrowState constructor: ${data.constructor}`);
-  }
-  return state;
-}
-
-/** The off-chain mirror of `EscrowDatum` (`escrow.ak`), decoded from an escrow UTxO's inline datum. */
-export type DecodedEscrowDatum = {
+/** The escrow datum, as the off-chain side models it. */
+export type EscrowDatum = {
   depositAmount: bigint;
-  landlordAddress: string;
-  tenantAddress: string;
+  landlord: string;
+  tenant: string;
   /** POSIX time in milliseconds — matches `EscrowDatum.deadline`. */
   deadline: bigint;
   state: EscrowState;
 };
 
-/** Decode the inline `EscrowDatum` carried by an escrow UTxO (see `getEscrowUtxo`). */
-export function decodeEscrowDatum(utxo: UTxO, networkId: number): DecodedEscrowDatum {
+/**
+ * An escrow read from chain: its datum plus the UTxO that carries it.
+ *
+ * `DecodedEscrowDatum` is the name this type had before the dispute flow
+ * landed; it stays as an alias so the C1.2 call sites do not have to change
+ * twice.
+ */
+export type EscrowStateView = EscrowDatum & { utxo: UTxO };
+export type DecodedEscrowDatum = EscrowDatum;
+
+/** The three parties of a dispute: the two named on the datum, and the arbiter. */
+export type DisputeParty = "landlord" | "tenant" | "arbiter";
+
+/** The parties a dispute can be resolved by. */
+const DISPUTE_PARTIES: DisputeParty[] = ["landlord", "tenant", "arbiter"];
+
+/** The lifecycle state, from its constructor tag (`Active` is 0, …). */
+function stateOf(data: MeshData): EscrowState {
+  if (!isConstr(data)) {
+    throw new Error("Expected an EscrowState constructor");
+  }
+  switch (Number(data.constructor)) {
+    case 0:
+      return "active";
+    case 1:
+      return "released";
+    case 2:
+      return "refunded";
+    case 3:
+      return "in_dispute";
+    default:
+      throw new Error(`Unknown EscrowState constructor: ${data.constructor}`);
+  }
+}
+
+/**
+ * Decode the inline `EscrowDatum` carried by an escrow UTxO.
+ *
+ * The wire format is `Constr 0 [deposit_amount, landlord, tenant, deadline,
+ * state]`, with the state as `Constr 0..3 []` for Active / Released /
+ * Refunded / InDispute.
+ */
+export function decodeEscrowDatum(utxo: UTxO, networkId: number): EscrowDatum {
   const cbor = utxo.output.plutusData;
   if (cbor === undefined) {
     throw new Error("The escrow UTxO does not carry an inline datum");
@@ -274,10 +310,10 @@ export function decodeEscrowDatum(utxo: UTxO, networkId: number): DecodedEscrowD
   }
   return {
     depositAmount: intOf(fields[0]!),
-    landlordAddress: decodeAddress(fields[1]!, networkId),
-    tenantAddress: decodeAddress(fields[2]!, networkId),
+    landlord: decodeAddress(toBuilderData(fields[1]!), networkId),
+    tenant: decodeAddress(toBuilderData(fields[2]!), networkId),
     deadline: intOf(fields[3]!),
-    state: decodeEscrowState(fields[4]!),
+    state: stateOf(fields[4]!),
   };
 }
 
@@ -286,13 +322,12 @@ export function decodeEscrowDatum(utxo: UTxO, networkId: number): DecodedEscrowD
  * precondition, shared by `ReleaseToLandlord` and `RefundToTenant` (see
  * `spec/escrow.md`, "Rules enforced"). Throws with a message naming the
  * current state rather than letting `release`/`refund` build a transaction
- * the validator can only reject after evaluation (see the module doc comment
- * above, "fails gracefully").
+ * the validator can only reject after evaluation.
  */
-function assertActiveEscrow(datum: DecodedEscrowDatum, action: "release" | "refund"): void {
-  if (datum.state !== "Active") {
+function assertActiveEscrow(datum: EscrowDatum, action: "release" | "refund"): void {
+  if (datum.state !== "active") {
     throw new Error(
-      `Cannot ${action} this escrow: its state is "${datum.state}", not "Active" ` +
+      `Cannot ${action} this escrow: its state is "${datum.state}", not "active" ` +
         "(deposit_escrow requires datum.state == Active for both ReleaseToLandlord and RefundToTenant).",
     );
   }
@@ -321,7 +356,7 @@ export type RefundParams = {
 export type RefundBranch = "earlyWithConsent" | "afterDeadline";
 
 export function pickRefundBranch(
-  datum: Pick<DecodedEscrowDatum, "deadline">,
+  datum: Pick<EscrowDatum, "deadline">,
   at: number | bigint,
 ): RefundBranch {
   return BigInt(at) > datum.deadline ? "afterDeadline" : "earlyWithConsent";
@@ -333,6 +368,7 @@ export class DepositEscrowContract {
   private readonly builder: TxBuilder;
   private readonly networkId: number;
   private readonly spendCompiledCode: string;
+  private readonly arbiterKeyHash: string;
 
   constructor(input: DepositEscrowContractInput) {
     this.provider = input.provider;
@@ -341,13 +377,18 @@ export class DepositEscrowContract {
     // Testnets (preview/preprod) and every devnet share network id 0; only
     // "mainnet" is 1. Matches payment.ts's PaymentContract.
     this.networkId = input.network === "mainnet" ? 1 : 0;
-    this.spendCompiledCode = getBundledDepositEscrowValidator();
+    assertValidArbiterKeyHash(input.arbiterKeyHash);
+    this.arbiterKeyHash = input.arbiterKeyHash;
+    // The arbiter is part of the validator's identity: the script address
+    // depends on it, so the parameter has to be applied before the address is
+    // derived.
+    this.spendCompiledCode = getBundledDepositEscrowScript(input.arbiterKeyHash);
   }
 
   /**
    * The `deposit_escrow` script address deposits are locked at. The validator
-   * is unparameterized (see `spec/escrow.md`), so this address is the same for
-   * every lease.
+   * is parameterised with the arbiter's key hash, so the address depends on
+   * the deployment's arbiter.
    */
   get scriptAddress(): string {
     return this.builder.scriptAddress({ code: this.spendCompiledCode, version: LANGUAGE_VERSION });
@@ -393,8 +434,21 @@ export class DepositEscrowContract {
   };
 
   /** Decode the inline `EscrowDatum` of an escrow UTxO, on this contract's network. */
-  decodeDatum = (escrowUtxo: UTxO): DecodedEscrowDatum => {
+  decodeDatum = (escrowUtxo: UTxO): EscrowDatum => {
     return decodeEscrowDatum(escrowUtxo, this.networkId);
+  };
+
+  /**
+   * Read the escrow's current state from chain: its decoded datum and the
+   * UTxO that carries it, or `undefined` when there is no escrow.
+   *
+   * This is the interface the dashboards (D1.1, D2.2) consume.
+   */
+  readEscrowState = async (): Promise<EscrowStateView | undefined> => {
+    const utxos = await this.provider.fetchAddressUTxOs(this.scriptAddress);
+    const utxo = utxos.find((candidate) => candidate.output.plutusData !== undefined);
+    if (utxo === undefined) return undefined;
+    return { ...this.decodeDatum(utxo), utxo };
   };
 
   /**
@@ -414,6 +468,7 @@ export class DepositEscrowContract {
    * silently-invalid transaction.
    */
   release = async (escrowUtxo: UTxO): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
     const datum = this.decodeDatum(escrowUtxo);
     assertActiveEscrow(datum, "release");
 
@@ -426,12 +481,12 @@ export class DepositEscrowContract {
           label: "escrowRelease",
         }),
         output({
-          address: datum.landlordAddress,
+          address: datum.landlord,
           value: { lovelace: datum.depositAmount },
           label: "landlordPayout",
         }),
-        guard.pubKey({ address: datum.landlordAddress }),
-        guard.pubKey({ address: datum.tenantAddress }),
+        guard.pubKey({ address: datum.landlord }),
+        guard.pubKey({ address: datum.tenant }),
       ],
       { payer: this.wallet },
     );
@@ -458,6 +513,7 @@ export class DepositEscrowContract {
    * co-signs with `partial: true`, then `submit()`.
    */
   refund = async (escrowUtxo: UTxO, options: RefundParams = {}): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
     const datum = this.decodeDatum(escrowUtxo);
     assertActiveEscrow(datum, "refund");
     const at = options.at ?? Date.now();
@@ -472,16 +528,157 @@ export class DepositEscrowContract {
           label: "escrowRefund",
         }),
         output({
-          address: datum.tenantAddress,
+          address: datum.tenant,
           value: { lovelace: datum.depositAmount },
           label: "tenantPayout",
         }),
-        guard.pubKey({ address: datum.tenantAddress }),
+        guard.pubKey({ address: datum.tenant }),
         ...(branch === "afterDeadline"
           ? [validity({ from: datum.deadline + 1n })]
-          : [guard.pubKey({ address: datum.landlordAddress })]),
+          : [guard.pubKey({ address: datum.landlord })]),
       ],
       { payer: this.wallet },
     );
   };
+
+  /**
+   * Build the transaction that opens a dispute over the escrow (ticket B3).
+   *
+   * Either the landlord or the tenant may open it: the deposit does not move,
+   * it only leaves bilateral control and enters the two-of-three regime. The
+   * opener is declared as a required signer, so the ledger enforces their
+   * signature.
+   *
+   * Returns the built, UNSIGNED transaction: the caller signs it and submits
+   * it, as `createDeposit` does.
+   */
+  startDispute = async (
+    escrowUtxo: UTxO,
+    openedBy: "landlord" | "tenant",
+  ): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
+    const datum = this.decodeDatum(escrowUtxo);
+    if (datum.state !== "active") {
+      throw new Error(`the escrow is not active (state: ${datum.state})`);
+    }
+
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: escrowUtxo,
+          script: { code: this.spendCompiledCode, version: LANGUAGE_VERSION },
+          // `StartDispute` is the fourth variant of `EscrowRedeemer`.
+          redeemer: { data: mConStr3([]) },
+          label: "escrow",
+        }),
+        output({
+          address: this.scriptAddress,
+          // The deposit stays exactly where it is.
+          value: escrowUtxo.output.amount,
+          datum: { type: "inline", data: this.disputedDatumData(datum) },
+          label: "escrowDisputed",
+        }),
+        guard.pubKey({ keyHash: this.keyHashOfParty(openedBy, datum) }),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  /**
+   * Build the transaction that resolves a dispute with a two-of-three quorum
+   * (ticket B3).
+   *
+   * `signers` names the two distinct parties of {landlord, tenant, arbiter}
+   * that sign the resolution, and the party that receives the deposit has to
+   * be one of them. The two are declared as required signers, so the ledger
+   * enforces both signatures and the local evaluator sees them.
+   *
+   * Returns the built, UNSIGNED transaction: the caller collects the two
+   * signatures and submits it.
+   */
+  resolveDispute = async (
+    escrowUtxo: UTxO,
+    params: { toLandlord: boolean; signers: DisputeParty[] },
+  ): Promise<BuiltTx> => {
+    this.assertEscrowUtxo(escrowUtxo);
+    const datum = this.decodeDatum(escrowUtxo);
+    if (datum.state !== "in_dispute") {
+      throw new Error(`the escrow is not in dispute (state: ${datum.state})`);
+    }
+    const parties = this.distinctParties(params.signers);
+    const recipient = params.toLandlord ? "landlord" : "tenant";
+    if (!parties.includes(recipient)) {
+      throw new Error("the party that receives the deposit must be one of the two who sign it");
+    }
+    const recipientAddress = params.toLandlord ? datum.landlord : datum.tenant;
+
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: escrowUtxo,
+          script: { code: this.spendCompiledCode, version: LANGUAGE_VERSION },
+          // `ResolveDispute` is the fifth variant of `EscrowRedeemer`.
+          redeemer: { data: mConStr(4, [mBool(params.toLandlord)]) },
+          label: "escrow",
+        }),
+        output({
+          address: recipientAddress,
+          // The whole deposit goes to the party that was ruled in favour.
+          value: escrowUtxo.output.amount,
+          label: "payout",
+        }),
+        ...parties.map((party) => guard.pubKey({ keyHash: this.keyHashOfParty(party, datum) })),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  /**
+   * The escrow datum with the state set to `InDispute` and every other field
+   * unchanged — the successor the validator expects.
+   */
+  private disputedDatumData(datum: EscrowDatum): Data {
+    return mConStr0([
+      datum.depositAmount,
+      addressToPlutusData(datum.landlord),
+      addressToPlutusData(datum.tenant),
+      datum.deadline,
+      mConStr3([]), // EscrowState::InDispute
+    ]);
+  }
+
+  /**
+   * The two distinct parties of the quorum. A party repeated, or a party that
+   * is not one of the three, does not make a quorum.
+   */
+  private distinctParties(signers: DisputeParty[]): DisputeParty[] {
+    const unique = [...new Set(signers.filter((party) => DISPUTE_PARTIES.includes(party)))];
+    if (unique.length !== 2) {
+      throw new Error(
+        `a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got ${unique.length}`,
+      );
+    }
+    return unique;
+  }
+
+  /** The payment key hash of a party: the arbiter's is a deployment constant. */
+  private keyHashOfParty(party: DisputeParty, datum: EscrowDatum): string {
+    if (party === "arbiter") return this.arbiterKeyHash;
+    const address = party === "landlord" ? datum.landlord : datum.tenant;
+    const { pubKeyHash } = deserializeAddress(address);
+    if (!pubKeyHash) {
+      throw new Error("the landlord/tenant must be a public-key address to be a signatory");
+    }
+    return pubKeyHash;
+  }
+
+  /** The UTxO has to be the escrow's own, carrying its datum. */
+  private assertEscrowUtxo(escrowUtxo: UTxO): void {
+    if (escrowUtxo.output.address !== this.scriptAddress) {
+      throw new Error("the UTxO is not at the deposit_escrow script address");
+    }
+    if (escrowUtxo.output.plutusData === undefined) {
+      throw new Error("the escrow UTxO does not carry an inline datum");
+    }
+  }
 }

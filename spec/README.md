@@ -27,6 +27,6 @@ against: if the code and the spec disagree, one of them is wrong.
   `EscrowDatum`/`EscrowRedeemer` (ticket B1.1) and the `deposit_escrow`
   spending validator that enforces create/release/refund (ticket B1.2).
 - [`payment.md`](payment.md): periodic rent payments (tickets B2/C2).
-- [`dispute.md`](dispute.md): **draft** — the 2-of-3 dispute-resolution
-  protocol (ticket B3), written by the B3 plan. Not implemented yet: it becomes
-  the real specification in the same commit as the code it describes.
+- [`dispute.md`](dispute.md): the two-of-three dispute resolution over the
+  security deposit (ticket B3) — the `StartDispute` and `ResolveDispute`
+  redeemers of the `deposit_escrow` validator, and the quorum they enforce.

@@ -17,6 +17,9 @@ import {
 // release and both RefundToTenant branches) lives in
 // escrow.integration.test.ts and runs only when a devnet is available.
 
+/** The arbiter is a deployment constant of the validator; any 28 bytes of hex will do here. */
+const ARBITER_KEY_HASH = "99999999999999999999999999999999999999999999999999999999";
+
 const TENANT = core.serializeAddress({ pubKeyHash: "11".repeat(28) }, 0);
 const LANDLORD = core.serializeAddress(
   { pubKeyHash: "22".repeat(28), stakeCredentialHash: "33".repeat(28) },
@@ -29,12 +32,16 @@ const PARAMS: CreateDepositParams = {
   deadline: 1_893_456_000_000n,
 };
 
-/** An escrow UTxO carrying the given inline datum, shaped like a real fetch result. */
+/**
+ * An escrow UTxO carrying the given inline datum, shaped like a real fetch
+ * result. It sits at the contract's own script address: both `release`/`refund`
+ * and the dispute builders refuse a UTxO that is not the escrow's.
+ */
 function escrowUtxo(datum: ReturnType<typeof buildInitialDatum>): UTxO {
   return {
     input: { txHash: "aa".repeat(32), outputIndex: 0 },
     output: {
-      address: "addr_test1_script_placeholder",
+      address: offlineContract().scriptAddress,
       amount: [{ unit: "lovelace", quantity: PARAMS.amountLovelace.toString() }],
       plutusData: serializeData(datum),
     },
@@ -52,6 +59,7 @@ function offlineContract(): DepositEscrowContract {
     provider: undefined as never,
     wallet: undefined as never,
     network: "preview",
+    arbiterKeyHash: ARBITER_KEY_HASH,
   });
 }
 
@@ -65,10 +73,10 @@ describe("Escrow datum decoding", () => {
     );
     expect(raw).toBeDefined(); // sanity: the datum is well-formed Plutus data
     expect(decoded.depositAmount).toBe(PARAMS.amountLovelace);
-    expect(decoded.landlordAddress).toBe(LANDLORD);
-    expect(decoded.tenantAddress).toBe(TENANT);
+    expect(decoded.landlord).toBe(LANDLORD);
+    expect(decoded.tenant).toBe(TENANT);
     expect(decoded.deadline).toBe(PARAMS.deadline);
-    expect(decoded.state).toBe("Active");
+    expect(decoded.state).toBe("active");
   });
 
   it("decodes a landlord address with no stake credential (enterprise address)", () => {
@@ -78,7 +86,7 @@ describe("Escrow datum decoding", () => {
       { input: { txHash: "00".repeat(32), outputIndex: 0 }, output: { address: "x", amount: [], plutusData: serializeData(datum) } },
       0,
     );
-    expect(decoded.landlordAddress).toBe(enterpriseLandlord);
+    expect(decoded.landlord).toBe(enterpriseLandlord);
   });
 
   it("decodes every EscrowState variant, in on-chain constructor order", () => {
@@ -90,10 +98,10 @@ describe("Escrow datum decoding", () => {
         },
         0,
       );
-    expect(utxoFor(mConStr0([])).state).toBe("Active");
-    expect(utxoFor({ alternative: 1, fields: [] }).state).toBe("Released");
-    expect(utxoFor({ alternative: 2, fields: [] }).state).toBe("Refunded");
-    expect(utxoFor({ alternative: 3, fields: [] }).state).toBe("InDispute");
+    expect(utxoFor(mConStr0([])).state).toBe("active");
+    expect(utxoFor({ alternative: 1, fields: [] }).state).toBe("released");
+    expect(utxoFor({ alternative: 2, fields: [] }).state).toBe("refunded");
+    expect(utxoFor({ alternative: 3, fields: [] }).state).toBe("in_dispute");
   });
 
   it("rejects a datum with the wrong field count", () => {
@@ -139,16 +147,113 @@ describe("release/refund fail fast on a non-Active escrow", () => {
 
   it("release() rejects an already-Released escrow", async () => {
     const utxo = escrowUtxo(datumWithState({ alternative: 1, fields: [] }) as never);
-    await expect(contract.release(utxo)).rejects.toThrow(/"Released"/);
+    await expect(contract.release(utxo)).rejects.toThrow(/"released"/);
   });
 
   it("refund() rejects an already-Refunded escrow", async () => {
     const utxo = escrowUtxo(datumWithState({ alternative: 2, fields: [] }) as never);
-    await expect(contract.refund(utxo)).rejects.toThrow(/"Refunded"/);
+    await expect(contract.refund(utxo)).rejects.toThrow(/"refunded"/);
   });
 
   it("release() rejects an escrow InDispute", async () => {
     const utxo = escrowUtxo(datumWithState({ alternative: 3, fields: [] }) as never);
-    await expect(contract.release(utxo)).rejects.toThrow(/"InDispute"/);
+    await expect(contract.release(utxo)).rejects.toThrow(/"in_dispute"/);
+  });
+});
+
+describe("escrow state reader", () => {
+  it("returns undefined when there is no escrow on chain", async () => {
+    const contract = new DepositEscrowContract({
+      provider: { fetchAddressUTxOs: async () => [] } as never,
+      wallet: undefined as never,
+      network: "preview",
+      arbiterKeyHash: ARBITER_KEY_HASH,
+    });
+    expect(await contract.readEscrowState()).toBeUndefined();
+  });
+});
+
+describe("startDispute", () => {
+  const contract = offlineContract();
+  const onScript = () =>
+    ({
+      input: { txHash: "aa".repeat(32), outputIndex: 0 },
+      output: {
+        address: contract.scriptAddress,
+        amount: [{ unit: "lovelace", quantity: "50000000" }],
+        plutusData: serializeData(buildInitialDatum(PARAMS, TENANT)),
+      },
+    }) as never;
+
+  it("refuses a UTxO that is not at the escrow's address", async () => {
+    const utxo = onScript();
+    utxo.output.address = TENANT;
+    await expect(contract.startDispute(utxo, "tenant")).rejects.toThrow(
+      "the UTxO is not at the deposit_escrow script address",
+    );
+  });
+
+  it("refuses a UTxO with no inline datum", async () => {
+    const utxo = onScript();
+    delete utxo.output.plutusData;
+    await expect(contract.startDispute(utxo, "tenant")).rejects.toThrow(
+      "the escrow UTxO does not carry an inline datum",
+    );
+  });
+
+  it("refuses an escrow that is not active", async () => {
+    const utxo = onScript();
+    utxo.output.plutusData = serializeData(
+      datumWithState({ alternative: 3, fields: [] }) as never,
+    );
+    await expect(contract.startDispute(utxo, "tenant")).rejects.toThrow(
+      "the escrow is not active (state: in_dispute)",
+    );
+  });
+});
+
+describe("resolveDispute", () => {
+  const contract = offlineContract();
+  const inDispute = () =>
+    ({
+      input: { txHash: "aa".repeat(32), outputIndex: 0 },
+      output: {
+        address: contract.scriptAddress,
+        amount: [{ unit: "lovelace", quantity: "50000000" }],
+        plutusData: serializeData(datumWithState({ alternative: 3, fields: [] })),
+      },
+    }) as never;
+
+  it("refuses a resolution with a single signature", async () => {
+    await expect(
+      contract.resolveDispute(inDispute(), { toLandlord: true, signers: ["landlord"] }),
+    ).rejects.toThrow(
+      "a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got 1",
+    );
+  });
+
+  it("refuses two signatures from the same party", async () => {
+    await expect(
+      contract.resolveDispute(inDispute(), {
+        toLandlord: true,
+        signers: ["landlord", "landlord"],
+      }),
+    ).rejects.toThrow(
+      "a dispute resolution needs 2 of the 3 parties (landlord, tenant, arbiter); got 1",
+    );
+  });
+
+  it("refuses a recipient that is not one of the two who sign", async () => {
+    await expect(
+      contract.resolveDispute(inDispute(), { toLandlord: true, signers: ["tenant", "arbiter"] }),
+    ).rejects.toThrow("the party that receives the deposit must be one of the two who sign it");
+  });
+
+  it("refuses an escrow that is not in dispute", async () => {
+    const utxo = inDispute();
+    utxo.output.plutusData = serializeData(buildInitialDatum(PARAMS, TENANT));
+    await expect(
+      contract.resolveDispute(utxo, { toLandlord: true, signers: ["landlord", "arbiter"] }),
+    ).rejects.toThrow("the escrow is not in dispute (state: active)");
   });
 });

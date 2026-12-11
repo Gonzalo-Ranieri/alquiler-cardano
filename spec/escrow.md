@@ -23,12 +23,15 @@ Specification for the security-deposit escrow protocol: the `EscrowDatum` /
 
 ## Validator: `deposit_escrow`
 
-Spending validator (Plutus V3). Unparameterized.
+Spending validator (Plutus V3). **Parameterised** with the arbiter's
+verification key hash — the deployment constant that fixes the third party of
+the two-of-three dispute quorum. See [`dispute.md`](dispute.md).
 
 - **Datum:** `EscrowDatum` (ticket B1.1) — `deposit_amount`, `landlord`,
   `tenant`, `deadline`, `state`.
-- **Redeemer:** `EscrowRedeemer` (ticket B1.1) — `Deposit`,
-  `ReleaseToLandlord`, `RefundToTenant`, `StartDispute`.
+- **Redeemer:** `EscrowRedeemer` (ticket B1.1, v2 since B3) — `Deposit`,
+  `ReleaseToLandlord`, `RefundToTenant`, `StartDispute`,
+  `ResolveDispute { to_landlord: Bool }`.
 
 ### Rules enforced
 
@@ -37,7 +40,10 @@ Spending validator (Plutus V3). Unparameterized.
 | `ReleaseToLandlord` | `datum.state == Active` | Both landlord and tenant sign the transaction ("agreed condition" — there is no on-chain damages oracle, so the only form of agreement the chain can check is mutual consent), **and** the landlord is paid at least `deposit_amount` lovelace (summed across all outputs to the landlord's address). |
 | `RefundToTenant` | `datum.state == Active` | The tenant signs, **and** either (a) the transaction's validity range is entirely after `datum.deadline` (the lease has run its course — the undisputed default) or (b) the landlord also signs (an early refund both parties agree to — the "cancellation / early-breach condition"), **and** the tenant is paid at least `deposit_amount` lovelace. |
 | `Deposit` | — | Always rejected as a spend redeemer. See "Why `Deposit` is not a spend check" below — creating the escrow output doesn't spend anything at this script, so there is nothing for this validator to gate. |
-| `StartDispute` | — | Always rejected. Placeholder only (ticket B1.1); dispute resolution is shared ticket B3's scope and is not implemented here. A deposit already `InDispute` cannot be released or refunded by this validator until B3 lands. |
+| `StartDispute` | `datum.state == Active` | The landlord **or** the tenant signs, **and** exactly one output sits at the spent input's script address, carries at least the spent value, and carries an inline `EscrowDatum` equal to the old one with `state = InDispute`. No funds leave the script address. |
+| `ResolveDispute { to_landlord }` | `datum.state == InDispute` | At least **two** of {landlord, tenant, arbiter} are among the transaction's required signers (counted over distinct parties), **and** the recipient is one of them — the landlord when `to_landlord` is true, the tenant when it is false — **and** the recipient is paid at least `deposit_amount`. |
+
+The dispute rules are specified in full in [`dispute.md`](dispute.md).
 
 ### Why `Deposit` is not a spend check
 
@@ -64,10 +70,14 @@ builds the output. It is intentionally **not** wired into the validator's
   party's lease having ended (refund only) or both parties' consent
   (release, or an early refund) — i.e. no unilateral seizure by the
   landlord, and no unilateral early withdrawal by the tenant.
-- `InDispute` is a dead end for this ticket: once a deposit moves to
-  `InDispute` (not yet implemented — would be via a future `StartDispute`
-  spend once B3 exists), B1.2's rules no longer apply; resolving it back to
-  `Released`/`Refunded` is shared ticket B3's responsibility.
+- `InDispute` is not a dead end: once a deposit moves to `InDispute` it is
+  exited only by `ResolveDispute`, which needs a two-of-three quorum
+  (landlord, tenant, arbiter). While the escrow is contested, the two
+  parties' unanimity is replaced by that quorum — the deliberate trade-off
+  of ticket B3, stated in full in [`dispute.md`](dispute.md).
+- The quorum is fixed by the deployment: the arbiter's key hash is a
+  parameter of the validator, not a field of the datum, so whoever creates
+  the escrow cannot choose the third party of their own dispute.
 
 ## Transactions
 
@@ -83,7 +93,8 @@ builds the output. It is intentionally **not** wired into the validator's
 
 ## Out of scope for B1.2
 
-- Dispute resolution (`StartDispute` validation, `InDispute` → terminal
-  state transitions) — shared ticket B3.
 - Any damages oracle or automated judgment of lease breach — there isn't
-  one; `ReleaseToLandlord` relies on mutual consent instead.
+  one; `ReleaseToLandlord` relies on mutual consent instead, and the
+  contested cases are settled by the two-of-three quorum of ticket B3
+  ([`dispute.md`](dispute.md)).
+- Partial resolutions: the whole deposit goes to one party, never a split.

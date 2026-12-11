@@ -47,6 +47,14 @@ const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
+/**
+ * The arbiter's key hash — a deployment constant of the `deposit_escrow`
+ * validator. Any 28 bytes of hex will do for a test that never opens a
+ * dispute; the real one has to belong to the wallet that will arbitrate.
+ */
+const ARBITER_KEY_HASH =
+  "9c3f1a7e5b2d8064f1e3a9c7b5d2e8f4a6c1b3d5e7f9a2c4b6d8e0f2";
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function poll<T>(
@@ -131,7 +139,12 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       );
 
       // --- 1. Create the deposit escrow (C1.1) ---------------------------
-      const escrow = new DepositEscrowContract({ provider, network, wallet: tenantWallet });
+      const escrow = new DepositEscrowContract({
+        provider,
+        network,
+        wallet: tenantWallet,
+        arbiterKeyHash: ARBITER_KEY_HASH,
+      });
       const deadline = BigInt(Date.now() + 365 * 24 * 60 * 60 * 1000); // ~1 year out
       const depositAmount = 50_000_000n;
 

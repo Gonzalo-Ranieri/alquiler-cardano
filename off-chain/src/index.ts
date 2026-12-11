@@ -2,9 +2,11 @@
 // can be imported from a backend or a frontend:
 //
 //   import { GiftCardContract, getGiftCardValidators } from "alquiler-cardano-off-chain";
+//   import { DepositEscrowContract } from "alquiler-cardano-off-chain";
 //
 // Node-only helpers (reading the blueprint from disk, building a wallet from
 // environment variables) live behind the "alquiler-cardano-off-chain/node"
 // subpath so they never reach a browser bundle.
 export * from "./contract.js";
+export * from "./escrow.js";
 export * from "./payment.js";

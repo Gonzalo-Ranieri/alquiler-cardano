@@ -10,7 +10,7 @@ use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
 use aiken/interval
 use cardano/address.{Address, Credential}
-use cardano/assets.{Assets, PolicyId, zero}
+use cardano/assets.{PolicyId, zero}
 use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction, ValidityRange,
 }
@@ -24,6 +24,7 @@ use payment_helpers.{
   state_output, state_output_at, state_ref, state_value_with_extra, tenant,
   tenant_input, tenant_vkh, thread_name, thread_policy, time_at, time_between, tx,
 }
+use helpers.{value_covers}
 
 // --------------------------- MINT POLICY --------------------------------------
 
@@ -193,17 +194,6 @@ fn is_narrow(validity_range: ValidityRange, max_width: Int) -> Bool {
       }
     _ -> False
   }
-}
-
-/// Whether every asset (lovelace included) in `input_value` is present in
-/// `output_value` with at least the same quantity.
-fn value_covers(input_value: Assets, output_value: Assets) -> Bool {
-  input_value
-    |> assets.flatten()
-    |> list.all(fn(asset) {
-      let (policy_id, asset_name, quantity) = asset
-      assets.quantity_of(output_value, policy_id, asset_name) >= quantity
-    })
 }
 
 /// Whether an address is locked by a public key (payable tenant).

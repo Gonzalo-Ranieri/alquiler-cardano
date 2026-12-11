@@ -110,6 +110,39 @@ be flagged by anyone without moving funds. The rent asset is configurable
   cd .. && just -f devnet/Justfile clean
   ```
 
+## Disputes (B3)
+
+A deposit the two parties cannot agree on used to be locked forever: the
+escrow only pays out under mutual consent, and there is no on-chain oracle for
+"the tenant damaged the flat". B3 adds the escape hatch — a **two-of-three
+signature quorum** over the landlord, the tenant and an arbiter:
+
+```
+Active ──StartDispute──► InDispute ──ResolveDispute{to_landlord}──► Released / Refunded
+```
+
+- Either the landlord or the tenant may open a dispute, and it **moves no
+  funds**: the deposit stays locked at the escrow's own address and only the
+  state changes.
+- The resolution needs **two of the three** parties among the transaction's
+  required signers, and the party that receives the deposit has to be one of
+  them.
+- The **arbiter is a deployment constant**: its key hash is a parameter of the
+  `deposit_escrow` validator, not a field of the datum, so whoever creates
+  the escrow cannot choose the third party of their own dispute. The escrow's
+  script address therefore depends on the arbiter; the deployed value is
+  recorded with the preprod addresses (D3b). Only the arbiter's **public** key
+  hash is ever in this repo — it signs with its own wallet, out of band.
+
+- On-chain: `on-chain/lib/escrow.ak` (`EscrowRedeemer` v2) and
+  `on-chain/validators/deposit_escrow.ak` (the `StartDispute` and
+  `ResolveDispute` redeemers).
+- Off-chain: `off-chain/src/escrow.ts` — `DepositEscrowContract` exposes
+  `createDeposit`, `getEscrowUtxo`, `readEscrowState`, `startDispute` and
+  `resolveDispute`. Both dispute builders return the **unsigned** transaction:
+  the caller collects the signatures and submits it.
+- Specification: [`spec/dispute.md`](spec/dispute.md).
+
 ## Devnet: Yaci DevKit
 
 The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).

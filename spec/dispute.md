@@ -1,11 +1,9 @@
 # Dispute resolution (2-of-3)
 
-> **DRAFT — written by the B3 plan (ticket B3), not yet implemented.**
-> This file is the statement of intent the code will be reviewed against. It
-> becomes the real specification in the work phase, in the same commit as the
-> code it describes. Until then it may still change — in particular the
-> decisions listed in the plan's approval request (`.claude/martin-b3-dispute.md`,
-> §11) are not signed off yet.
+> Specification for ticket B3. Implemented by `on-chain/validators/deposit_escrow.ak`
+> (the `StartDispute` and `ResolveDispute` redeemers) and
+> `off-chain/src/escrow.ts` (the `startDispute` and `resolveDispute`
+> builders).
 >
 > Related: [`escrow.md`](escrow.md) (the escrow this flow extends),
 > [`payment.md`](payment.md) (the payment schedule, explicitly **not** covered
