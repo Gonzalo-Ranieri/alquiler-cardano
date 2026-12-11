@@ -107,7 +107,7 @@ async function confirmed(
     // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. Wait until both
     // UTxOs are indexed before building a transaction.
     await fundAddress(provider, address, "10"); // 10 ADA (collateral)
-    await fundAddress(provider, address, "10000"); // 10,000 ADA (funds)
+    await fundAddress(provider, address, "200"); // 200 ADA (the gift card locks 5)
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 2,

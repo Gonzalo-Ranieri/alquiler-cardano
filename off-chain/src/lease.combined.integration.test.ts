@@ -123,7 +123,7 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       const landlordAddress = await landlordWallet.getChangeAddress();
 
       await fundAddress(provider, tenantAddress, "10"); // collateral
-      await fundAddress(provider, tenantAddress, "10000"); // funds
+      await fundAddress(provider, tenantAddress, "200"); // funds (deposit 50 + rent 2)
       await poll(
         () => provider.fetchAddressUTxOs(tenantAddress),
         (utxos) => utxos.length >= 2,

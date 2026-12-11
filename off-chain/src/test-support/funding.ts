@@ -85,9 +85,17 @@ async function fundFromGenesisAccount(
 }
 
 /**
- * Fund a throwaway test wallet with `ada` ADA (Yaci's topup unit). Tries the
- * admin faucet first; falls back to a direct genesis-account transfer only if
- * the faucet doesn't actually deliver a new UTxO within a few seconds.
+ * Fund a throwaway test wallet with `ada` ADA (Yaci's topup unit).
+ *
+ * The faucet has one UTxO of its own and its view of it lags behind the
+ * node's, so a top-up issued too soon after the previous one comes back as
+ * HTTP 500 "Topup failed" and no funds arrive. That is why this retries the
+ * faucet a few times before giving up on it.
+ *
+ * If the faucet still will not deliver, the funds come straight from the
+ * devnet's genesis account #0 — but that account holds a fixed 10,000 ADA
+ * shared by the whole suite, so the fallback sends only what it actually has
+ * left, minus the fee.
  */
 export async function fundAddress(
   provider: YaciProvider,
@@ -95,13 +103,37 @@ export async function fundAddress(
   ada: string,
 ): Promise<void> {
   const before = (await provider.fetchAddressUTxOs(address)).length;
-  await provider.addressTopup(address, ada).catch(() => undefined);
-  try {
-    await poll(() => provider.fetchAddressUTxOs(address), (utxos) => utxos.length > before, 5, 1000);
-    return;
-  } catch {
-    // Faucet didn't deliver — fall back to the genesis account.
+  const wanted = BigInt(Math.round(Number(ada) * 1_000_000));
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await provider.addressTopup(address, ada).catch(() => undefined);
+    try {
+      await poll(() => provider.fetchAddressUTxOs(address), (utxos) => utxos.length > before, 6, 1000);
+      return;
+    } catch {
+      // The faucet didn't deliver this time — let it catch up and try again.
+      await wait(2000);
+    }
   }
-  await fundFromGenesisAccount(provider, address, BigInt(Math.round(Number(ada) * 1_000_000)));
+
+  // Faucet didn't deliver — fall back to the genesis account, for what it has.
+  const available = await genesisBalance(provider);
+  const sendable = available > 5_000_000n ? (available < wanted ? available : wanted) : 0n;
+  if (sendable <= 0n) {
+    throw new Error(
+      `could not fund ${address}: the devnet faucet refused every top-up and the ` +
+        `genesis account has ${available} lovelace left`,
+    );
+  }
+  await fundFromGenesisAccount(provider, address, sendable);
   await poll(() => provider.fetchAddressUTxOs(address), (utxos) => utxos.length > before);
+}
+
+/** What the devnet's genesis account #0 still holds. */
+async function genesisBalance(provider: YaciProvider): Promise<bigint> {
+  const utxos = await provider.fetchAddressUTxOs(GENESIS_ACCOUNT_0_ADDRESS);
+  return utxos.reduce((sum, utxo) => {
+    const lovelace = utxo.output.amount.find((asset) => asset.unit === "lovelace");
+    return sum + BigInt(lovelace?.quantity ?? "0");
+  }, 0n);
 }

@@ -116,7 +116,7 @@ const DEPOSIT = 50_000_000n;
     const arbiterKeyHash = deserializeAddress(arbiterAddress).pubKeyHash;
 
     await fundAddress(provider, tenantAddress, "10"); // collateral
-    await fundAddress(provider, tenantAddress, "10000"); // funds
+    await fundAddress(provider, tenantAddress, "200"); // funds (the deposit locks 50)
     await poll(
       () => provider.fetchAddressUTxOs(tenantAddress),
       (utxos) => utxos.length >= 2,

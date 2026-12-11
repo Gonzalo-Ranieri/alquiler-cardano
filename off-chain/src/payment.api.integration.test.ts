@@ -145,9 +145,9 @@ async function mintTestAsset(
       const bystander = await bystanderWallet.getChangeAddress();
 
       await fundAddress(provider, tenant, "10");
-      await fundAddress(provider, tenant, "10000");
+      await fundAddress(provider, tenant, "200");
       await fundAddress(provider, bystander, "10");
-      await fundAddress(provider, bystander, "1000");
+      await fundAddress(provider, bystander, "200");
       await poll(() => provider.fetchAddressUTxOs(tenant), (u) => u.length >= 2);
       await poll(
         () => provider.fetchAddressUTxOs(bystander),

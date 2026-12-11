@@ -95,7 +95,7 @@ function freshWallet(provider: YaciProvider): MeshWallet {
 
       // Two UTxOs: one seed, one collateral.
       await fundAddress(provider, tenant, "10");
-      await fundAddress(provider, tenant, "10000");
+      await fundAddress(provider, tenant, "200");
       await poll(
         () => provider.fetchAddressUTxOs(tenant),
         (utxos) => utxos.length >= 2,
