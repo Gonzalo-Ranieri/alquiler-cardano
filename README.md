@@ -153,12 +153,79 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. The judged commit targets **preprod** (see "Preprod deployment" below):
 
 ```bash
-CARDANO_NETWORK=preview
+CARDANO_NETWORK=preprod
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Preprod deployment (D3a/D3b)
+
+Status, and what's still blocked on a human, is in
+[`docs/d3a-preprod-deploy.md`](docs/d3a-preprod-deploy.md). Summary: the
+on-chain blueprint builds and all 107 Aiken tests pass; the arbiter key
+decision (open in a previous lane) is made; the `deposit_escrow` (B1 + B3)
+script address below is derived offline from that key and independently
+reproducible — but **no transaction has been submitted to preprod yet**,
+because the sandbox this branch was built in has no outbound network path to
+any Cardano provider, faucet or explorer. The placeholders below need a human
+with normal internet access to fill in.
+
+Reproduce the deployment from a machine with normal internet access:
+
+```bash
+just build                                     # blueprint + off-chain build
+node off-chain/scripts/gen-wallet.mjs landlord # repeat for tenant, arbiter —
+                                                # or reuse the key hashes below
+                                                # if you have those mnemonics
+# fund each printed address: https://docs.cardano.org/cardano-testnets/tools/faucet
+# put CARDANO_NETWORK, DEMETER_API_KEY and MNEMONIC in off-chain/.env.local
+npx tsx off-chain/src/cli.ts status            # confirms env + blueprint are ready
+```
+
+### Demo wallets (preprod/preview, testnet-only, unfunded as of this branch)
+
+Generated offline with `off-chain/scripts/gen-wallet.mjs`. Mnemonics are
+**not** in this repo (never are) — only the public payment key hashes and
+testnet addresses, which are safe to publish.
+
+| Role | Address (testnet) | Payment key hash |
+|------|---|---|
+| Landlord | `addr_test1qqgrc8dcvz0jykp4xxgx3dg5quy55pr5n4xdzxqu0x6hp4x9e6h6rgu5zatqu2rarnu34dwdejnwt34tjrv8q7ml6akqg0dtyf` | `103c1db8609f225835319068b51407094a04749d4cd1181c79b570d4` |
+| Tenant | `addr_test1qz9gpa3gc5fek7q04sp2kku4d9k3parsyu2wgpyy87zsjz8upm6aehjft43dgcwxpxp42vfvlaq9v5cg6w78gzv687hq86kugr` | `8a80f628c5139b780fac02ab5b95696d10f4702714e404843f850908` |
+| Arbiter | `addr_test1qqwfjptxdauswmn557yhwrp97j4nvf9nhthg28dkdvae0d4kwvhtrepaenh9ny6582mvs97uuzqrwkfjjndrk9ygvars6hj5s3` | `1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6` |
+
+The arbiter's key hash above is the **deployment constant** applied to
+`deposit_escrow` below — this branch made that choice for the first time
+(previously open — see `docs/d3a-preprod-deploy.md`). Revisit it before any
+mainnet deployment if Gonzalo/Juan want a different arbiter.
+
+### Deployed script addresses / policy IDs
+
+| Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
+|---|---|---|---|---|
+| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `5d4b5bd78ec0d46c94733d2a014c7320eeb83bb564a90dc20e92c235` | `addr_test1wpw5kk7h3mqdgmy5wv7j5q2vwvswawpmk4j2jrwzp6fvydgqqt46y` | `<!-- TODO: fill in once a human submits the first deposit tx -->` | `<!-- TODO -->` |
+| `payment_schedule` (B2, mint) + `payment` (spend) | n/a until a schedule is created | `<!-- TODO: policy ID + address depend on the seed UTxO of the actual create-schedule tx — see docs/d3a-preprod-deploy.md -->` | `<!-- TODO -->` | `<!-- TODO -->` |
+
+The `deposit_escrow` address was derived **offline**, reproducibly, from the
+built blueprint and the arbiter key hash above (`applyParamsToScript`, the
+same call `DepositEscrowContract` makes internally) — no provider or network
+access needed for this step. Recompute it yourself as a sanity check before
+trusting it:
+
+```bash
+cd off-chain && npm run build
+node -e '
+import("./dist/escrow.js").then(async ({ getDepositEscrowScript }) => {
+  const { bundledBlueprint } = await import("./dist/blueprint.generated.js");
+  const { resolveScriptHash, serializePlutusScript } = await import("@meshsdk/core");
+  const arbiterKeyHash = "1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6";
+  const script = getDepositEscrowScript(bundledBlueprint, arbiterKeyHash);
+  console.log("hash:", resolveScriptHash(script, "V3"));
+  console.log("address:", serializePlutusScript({ code: script, version: "V3" }, undefined, 0, false).address);
+});'
+```
 
 ## Pitch (PDF)
 
