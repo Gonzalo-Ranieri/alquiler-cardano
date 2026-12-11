@@ -117,7 +117,7 @@ party and ends the escrow — there is no successor state output, exactly like
 |---|---|
 | Inputs | The escrow UTxO (state `InDispute`), plus a funding input from whoever pays the fee. |
 | Required signers | Exactly two of {landlord, tenant, arbiter}, **including the recipient**. |
-| Outputs | The whole `deposit_amount` to the recipient. Change output to the fee payer. |
+| Outputs | The whole `deposit_amount` to the recipient, tagged with this escrow's own `OutputReference` as an inline datum (see [`escrow.md`](escrow.md), "Payouts are scoped to the spent escrow UTxO"). Change output to the fee payer. |
 | Redeemer | `ResolveDispute { to_landlord }` |
 | Net effect | The escrow ends; the deposit is paid out. |
 
@@ -144,7 +144,11 @@ body with its own wallet.
 7. **Only the two parties can open a dispute.** `StartDispute` requires the
    landlord or the tenant among the required signers.
 8. **The deposit is paid out at most once.** Every payout redeemer consumes the
-   one escrow UTxO.
+   one escrow UTxO, and the payout counted toward it must be tagged with
+   that escrow's own `OutputReference` — so a transaction resolving several
+   escrows at once cannot let one payout output satisfy more than one
+   (see [`escrow.md`](escrow.md), "Payouts are scoped to the spent escrow
+   UTxO").
 9. **Arbitration replaces unanimity once contested.** While an escrow is
    `InDispute`, the arbiter's signature can substitute for the counterparty's.
    This is the deliberate trade-off of the ticket: the alternative is a deposit

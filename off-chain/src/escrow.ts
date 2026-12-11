@@ -14,6 +14,7 @@ import {
   mConStr1,
   mConStr2,
   mConStr3,
+  mOutputReference,
   mPubKeyAddress,
   NetworkInput,
   output,
@@ -483,6 +484,14 @@ export class DepositEscrowContract {
         output({
           address: datum.landlord,
           value: { lovelace: datum.depositAmount },
+          // Tag the payout with this escrow's own reference so a single
+          // output cannot satisfy another escrow with the same landlord
+          // (mirrors payment.ts's `registerPayment`; see deposit_escrow.ak's
+          // `paid_to`).
+          datum: {
+            type: "inline",
+            data: mOutputReference(escrowUtxo.input.txHash, escrowUtxo.input.outputIndex),
+          },
           label: "landlordPayout",
         }),
         guard.pubKey({ address: datum.landlord }),
@@ -530,6 +539,12 @@ export class DepositEscrowContract {
         output({
           address: datum.tenant,
           value: { lovelace: datum.depositAmount },
+          // Tag the payout with this escrow's own reference — see `release`
+          // above.
+          datum: {
+            type: "inline",
+            data: mOutputReference(escrowUtxo.input.txHash, escrowUtxo.input.outputIndex),
+          },
           label: "tenantPayout",
         }),
         guard.pubKey({ address: datum.tenant }),
@@ -625,6 +640,12 @@ export class DepositEscrowContract {
           address: recipientAddress,
           // The whole deposit goes to the party that was ruled in favour.
           value: escrowUtxo.output.amount,
+          // Tag the payout with this escrow's own reference — see `release`
+          // above.
+          datum: {
+            type: "inline",
+            data: mOutputReference(escrowUtxo.input.txHash, escrowUtxo.input.outputIndex),
+          },
           label: "payout",
         }),
         ...parties.map((party) => guard.pubKey({ keyHash: this.keyHashOfParty(party, datum) })),
