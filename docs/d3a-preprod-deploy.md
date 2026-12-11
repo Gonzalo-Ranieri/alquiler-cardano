@@ -19,7 +19,7 @@ honest account of what's left.
 1. **On-chain blueprint built and tested.** `just -f on-chain/Justfile build`
    now succeeds and regenerates `blueprint/plutus.json` with all validators
    (`deposit_escrow`, `giftcard`, `redeem`, `payment`, `payment_schedule`).
-   `aiken check` passes all **107** unit tests, 0 errors, 0 warnings.
+   `aiken check` passes all **109** unit tests (post double-satisfaction fix, see below), 0 errors, 0 warnings.
    - This required working around the same package-resolution friction
      AGENTS.md already calls out for this project: Aiken's package manager
      fetches dependency zipballs from `api.github.com`, which this sandbox's
@@ -125,11 +125,22 @@ anticipated ("no outbound HTTPS to a provider").
 
 ## Note on the double-satisfaction fix
 
+**Update:** `fix/escrow-own-ref-tagging` (the parallel lane fixing a
+double-satisfaction bug in `deposit_escrow.ak`) merged into `staging` while
+this branch was being built — it landed *after* the address was first
+derived here, so that first address was stale and has been **recomputed**
+against the fixed validator (the values now in the README reflect the fix;
+`aiken check` moved from 107 to **109** passing tests with the fix's own two
+new tests). The original note below is kept for context on why this mattered
+enough to double-check:
+
 Per the task brief, branch `fix/escrow-own-ref-tagging` (a parallel lane
 fixing a double-satisfaction bug in `deposit_escrow.ak`) had not merged into
-`staging` as of this branch. **Deployed against current `staging`.** If that
-fix lands before the real B1/B3 preprod transactions above are executed,
-rebase first so the deployed validator is the fixed one — this is expected
-and fine per the brief (preprod, not production); the derived script address
-in the README would then need recomputing too, since changing the validator
-changes its hash.
+`staging` as of this branch's start. **Deployed against current `staging`
+(post-fix, now that it's merged).** This is exactly the situation the brief
+anticipated: *"If it hasn't merged yet when you need to deploy, deploy
+against current staging and say so clearly"* — it hadn't, then it did, so the
+address was recomputed before anything was claimed final. If anything else
+changes the validator's bytecode before a human runs the real preprod
+transactions, the derived script address in the README would need
+recomputing again, since changing the validator changes its hash.

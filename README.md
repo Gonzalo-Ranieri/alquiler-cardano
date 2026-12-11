@@ -164,7 +164,7 @@ To target a different network, edit that one line to `preview`, `preprod`, or `m
 
 Status, and what's still blocked on a human, is in
 [`docs/d3a-preprod-deploy.md`](docs/d3a-preprod-deploy.md). Summary: the
-on-chain blueprint builds and all 107 Aiken tests pass; the arbiter key
+on-chain blueprint builds and all 109 Aiken tests pass; the arbiter key
 decision (open in a previous lane) is made; the `deposit_escrow` (B1 + B3)
 script address below is derived offline from that key and independently
 reproducible — but **no transaction has been submitted to preprod yet**,
@@ -205,7 +205,7 @@ mainnet deployment if Gonzalo/Juan want a different arbiter.
 
 | Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
 |---|---|---|---|---|
-| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `5d4b5bd78ec0d46c94733d2a014c7320eeb83bb564a90dc20e92c235` | `addr_test1wpw5kk7h3mqdgmy5wv7j5q2vwvswawpmk4j2jrwzp6fvydgqqt46y` | `<!-- TODO: fill in once a human submits the first deposit tx -->` | `<!-- TODO -->` |
+| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `<!-- TODO: fill in once a human submits the first deposit tx -->` | `<!-- TODO -->` |
 | `payment_schedule` (B2, mint) + `payment` (spend) | n/a until a schedule is created | `<!-- TODO: policy ID + address depend on the seed UTxO of the actual create-schedule tx — see docs/d3a-preprod-deploy.md -->` | `<!-- TODO -->` | `<!-- TODO -->` |
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
