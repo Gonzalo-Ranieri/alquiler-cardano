@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DepositEscrowContract,
-  getBundledDepositEscrowValidator,
+  getBundledDepositEscrowScript,
 } from "./escrow.js";
 import { hasBundledBlueprint, LANGUAGE_VERSION } from "./contract.js";
 import { resolveNetwork } from "./node.js";
@@ -530,7 +530,9 @@ async function createFundedDeposit(
     // `deposit_escrow`'s ReleaseToLandlord requires both (spec/escrow.md), so
     // Mesh's local script evaluation inside `build()` should reject this.
     const rawBuilder = new TxBuilder({ network, provider });
-    const validatorCode = getBundledDepositEscrowValidator();
+    // The escrow's script is parameterised with the arbiter, and this raw
+    // build has to use the same one the escrow was locked under.
+    const validatorCode = getBundledDepositEscrowScript(ARBITER_KEY_HASH);
 
     await expect(
       rawBuilder.build(
@@ -578,7 +580,9 @@ async function createFundedDeposit(
     // Tenant alone, no validity bound, deadline far in the future: neither
     // `lease_ended` nor `both_signed` holds, so `validate_refund` must reject.
     const rawBuilder = new TxBuilder({ network, provider });
-    const validatorCode = getBundledDepositEscrowValidator();
+    // The escrow's script is parameterised with the arbiter, and this raw
+    // build has to use the same one the escrow was locked under.
+    const validatorCode = getBundledDepositEscrowScript(ARBITER_KEY_HASH);
 
     await expect(
       rawBuilder.build(
