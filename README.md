@@ -185,10 +185,10 @@ Status, and what's still blocked on a human, is in
 on-chain blueprint builds and all 109 Aiken tests pass; the arbiter key
 decision (open in a previous lane) is made; the `deposit_escrow` (B1 + B3)
 script address below is derived offline from that key and independently
-reproducible — but **no transaction has been submitted to preprod yet**,
-because the sandbox this branch was built in has no outbound network path to
-any Cardano provider, faucet or explorer. The placeholders below need a human
-with normal internet access to fill in.
+reproducible. **The first real `createDeposit` has been submitted to
+preprod** (via Demeter) — see the "Preprod tx" column below. `payment_schedule`
+(B2) is still an open `<!-- TODO -->`: its address/policy ID only exist once
+someone submits a real `create-schedule` transaction.
 
 Reproduce the deployment from a machine with normal internet access:
 
@@ -201,6 +201,16 @@ node off-chain/scripts/gen-wallet.mjs landlord # repeat for tenant, arbiter —
 # put CARDANO_NETWORK, DEMETER_API_KEY and MNEMONIC in off-chain/.env.local
 npx tsx off-chain/src/cli.ts status            # confirms env + blueprint are ready
 ```
+
+> **Note on roles:** the "landlord"/"tenant" labels `gen-wallet.mjs` prints are
+> just filenames for the generated keys — they don't fix which wallet plays
+> which role on chain. The role is whatever you pass as `MNEMONIC` (the
+> signer, who funds and submits `createDeposit`) vs `landlordAddress` (the
+> payout recipient, no funds needed) when you build the transaction. Fund
+> *whichever* wallet you intend to sign with, and double check
+> `MNEMONIC`'s actual address (e.g. `wallet.getChangeAddress()`) isn't the
+> same one you're passing as `landlordAddress` — `assertValidInitialDeposit`
+> rejects that, by design (`EscrowDatum.landlord != EscrowDatum.tenant`).
 
 ### Demo wallets (preprod/preview, testnet-only, unfunded as of this branch)
 
@@ -223,7 +233,7 @@ mainnet deployment if Gonzalo/Juan want a different arbiter.
 
 | Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
 |---|---|---|---|---|
-| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `<!-- TODO: fill in once a human submits the first deposit tx -->` | `<!-- TODO -->` |
+| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
 | `payment_schedule` (B2, mint) + `payment` (spend) | n/a until a schedule is created | `<!-- TODO: policy ID + address depend on the seed UTxO of the actual create-schedule tx — see docs/d3a-preprod-deploy.md -->` | `<!-- TODO -->` | `<!-- TODO -->` |
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
