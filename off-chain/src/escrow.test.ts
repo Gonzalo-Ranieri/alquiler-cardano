@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { core, deserializeDatum, mConStr0, serializeData, UTxO } from "@meshsdk/core";
 
 import {
+  assertValidInitialDeposit,
   buildInitialDatum,
   type CreateDepositParams,
   decodeEscrowDatum,
@@ -16,6 +17,17 @@ import {
 // The devnet round-trip (build + co-sign + submit, for both a successful
 // release and both RefundToTenant branches) lives in
 // escrow.integration.test.ts and runs only when a devnet is available.
+//
+// C1.3: `createDeposit`'s full structural build (correct script address,
+// locked value and attached datum) is already exercised end-to-end against a
+// real devnet in escrow.integration.test.ts ("locks the deposit at the
+// deposit_escrow script address with a valid EscrowDatum") — that test is
+// part of this same Vitest suite, just gated to run only when a devnet is
+// available (`INDEXER_URL`), same as every other integration test in this
+// package. The gap this file closes is `assertValidInitialDeposit`'s
+// rejection cases: unlike `release`/`refund`'s `assertActiveEscrow`, none of
+// them had a direct unit test. They mirror `is_valid_initial_deposit`'s
+// rejection cases in `on-chain/validators/deposit_escrow.ak`.
 
 /** The arbiter is a deployment constant of the validator; any 28 bytes of hex will do here. */
 const ARBITER_KEY_HASH = "99999999999999999999999999999999999999999999999999999999";
@@ -115,6 +127,49 @@ describe("Escrow datum decoding", () => {
         0,
       ),
     ).toThrow(/5 fields/);
+  });
+});
+
+describe("assertValidInitialDeposit", () => {
+  // Client-side mirror of `is_valid_initial_deposit` in
+  // `on-chain/validators/deposit_escrow.ak`. `state == Active` isn't checked
+  // here (it's enforced by construction — see escrow.ts) and
+  // `deposit_amount == locked_lovelace` isn't a separate rejection case
+  // either: `createDeposit` always locks exactly `params.amountLovelace`, so
+  // the two can never disagree.
+
+  it("accepts valid params (sanity check before exercising the rejections)", () => {
+    expect(() => assertValidInitialDeposit(PARAMS, TENANT)).not.toThrow();
+  });
+
+  it("rejects a zero deposit amount", () => {
+    expect(() =>
+      assertValidInitialDeposit({ ...PARAMS, amountLovelace: 0n }, TENANT),
+    ).toThrow(/amountLovelace must be > 0/);
+  });
+
+  it("rejects a negative deposit amount", () => {
+    expect(() =>
+      assertValidInitialDeposit({ ...PARAMS, amountLovelace: -1n }, TENANT),
+    ).toThrow(/amountLovelace must be > 0/);
+  });
+
+  it("rejects a zero deadline", () => {
+    expect(() => assertValidInitialDeposit({ ...PARAMS, deadline: 0n }, TENANT)).toThrow(
+      /deadline must be > 0/,
+    );
+  });
+
+  it("rejects a negative deadline", () => {
+    expect(() => assertValidInitialDeposit({ ...PARAMS, deadline: -1n }, TENANT)).toThrow(
+      /deadline must be > 0/,
+    );
+  });
+
+  it("rejects a landlord address identical to the tenant's own", () => {
+    expect(() =>
+      assertValidInitialDeposit({ ...PARAMS, landlordAddress: TENANT }, TENANT),
+    ).toThrow(/landlordAddress must differ from the tenant's own address/);
   });
 });
 
