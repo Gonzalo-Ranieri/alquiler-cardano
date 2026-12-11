@@ -6,7 +6,7 @@ import { Link, Outlet } from 'react-router-dom'
 function App() {
   return (
     <>
-      <header>
+      <header className="app-header">
         <h1>RentChain</h1>
         <nav>
           <Link to="/">Home</Link>
