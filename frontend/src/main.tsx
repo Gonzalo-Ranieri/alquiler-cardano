@@ -2,6 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MeshProvider } from '@meshsdk/react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+// Mesh's modal chrome first, then the console's own tokens: the wallet picker
+// is part of the product, and the console's styles must win over Mesh's base.
+import '@meshsdk/react/styles.css'
 import './index.css'
 import App from './App.tsx'
 import LandingPage from './routes/LandingPage.tsx'

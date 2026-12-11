@@ -1,43 +1,443 @@
-import { useEffect, useState } from 'react'
-import WalletConnect from '../components/WalletConnect.tsx'
+import { useMemo, useState } from 'react'
+import { useWallet } from '@meshsdk/react'
+import type { TxWallet } from '@meshsdk/core'
+import type { PaymentState } from 'alquiler-cardano-off-chain'
+import type { ReactNode } from 'react'
+
+import Amount from '../components/Amount.tsx'
+import EmptyState from '../components/EmptyState.tsx'
+import ErrorSummary from '../components/ErrorSummary.tsx'
+import EscrowActions from '../components/EscrowActions.tsx'
+import LoadingState from '../components/LoadingState.tsx'
+import Notice from '../components/Notice.tsx'
+import PageHeader from '../components/PageHeader.tsx'
+import RoleChip from '../components/RoleChip.tsx'
+import StatusBadge, { type BadgeTone } from '../components/StatusBadge.tsx'
 import {
-  offChainSmokeTest,
-  type OffChainSmokeTestResult,
-} from '../lib/offChainSmokeTest.ts'
+  ChevronDownIcon,
+  ExternalIcon,
+  ReceiptIcon,
+  ShieldIcon,
+} from '../components/icons.tsx'
+import { tryCreateChainConnection } from '../lib/chain.ts'
+import { DEPLOYMENT } from '../lib/deployment.ts'
+import {
+  formatAda,
+  formatDateTime,
+  formatPeriod,
+  formatRentAmount,
+  isSamePaymentKey,
+  shortAddress,
+} from '../lib/format.ts'
+import { useLeaseData } from '../lib/useLeaseData.ts'
+import { offChainSmokeTest } from '../lib/offChainSmokeTest.ts'
 
-// PLACEHOLDER ROUTE — build D1.1 (landlord dashboard content) and D1.2
-// (owner wallet connect / escrow state display) here. This file exists only
-// so the real screens have a non-colliding place to land; nothing below is
-// real feature logic.
+// D1.1 — the landlord's dashboard.
+//
+// The index is the list of leases: every escrow and every rent schedule that
+// names this landlord, with the state the protocol gives it. Each lease is
+// read in place — what is locked, what is owed, what is overdue.
+//
+// Releasing, refunding and disputing the deposit need a second signature, so
+// they are built here and exported (D1.2), not submitted by one click.
+
+type Lease = {
+  id: string
+  kind: 'escrow' | 'payment'
+  title: string
+  meta: string
+  state: string
+  tone: BadgeTone
+  amountLabel: string
+  amount: string
+  facts: { label: string; value: ReactNode }[]
+  body?: ReactNode
+  actions?: ReactNode
+}
+
+const ESCROW_TONES: Record<string, BadgeTone> = {
+  active: 'ok',
+  in_dispute: 'warn',
+  released: 'neutral',
+  refunded: 'neutral',
+}
+
 export default function LandlordRoute() {
-  const [smokeTest, setSmokeTest] = useState<OffChainSmokeTestResult | null>(
-    null,
+  const { connected, wallet, address } = useWallet()
+  const [connection] = useState(() => tryCreateChainConnection())
+  const connectedWallet = connected
+    ? (wallet as TxWallet | undefined)
+    : undefined
+  const lease = useLeaseData(
+    connection.connection,
+    connectedWallet,
+    address,
+    connection.error,
   )
+  // Proves the "alquiler-cardano-off-chain" import path resolves in a browser
+  // bundle — see src/lib/offChainSmokeTest.ts.
+  const [smokeTest] = useState(() => offChainSmokeTest())
 
-  useEffect(() => {
-    // Proves the "alquiler-cardano-off-chain" import path resolves in a
-    // browser bundle — see src/lib/offChainSmokeTest.ts.
-    const result = offChainSmokeTest()
-    console.log('[off-chain smoke test]', result)
-    setSmokeTest(result)
-  }, [])
+  const leases = useMemo<Lease[]>(() => {
+    const data = lease.data
+    if (data === undefined) return []
+    const found: Lease[] = []
+
+    if (data.escrow !== undefined) {
+      found.push({
+        id: 'escrow',
+        kind: 'escrow',
+        title: 'Security deposit',
+        meta: 'Escrow · Plutus V2',
+        state: data.escrow.state.replace('_', ' '),
+        tone: ESCROW_TONES[data.escrow.state] ?? 'neutral',
+        amountLabel:
+          data.escrow.state === 'released' ||
+          data.escrow.state === 'refunded'
+            ? 'Deposit amount'
+            : 'Locked deposit',
+        amount: formatAda(data.escrow.depositAmount),
+        facts: [
+          {
+            label: 'Lease deadline',
+            value: formatDateTime(Number(data.escrow.deadline)),
+          },
+          {
+            label: 'Tenant',
+            value: shortAddress(data.escrow.tenant),
+          },
+          {
+            label: 'Arbiter',
+            value: shortAddress(DEPLOYMENT.arbiterKeyHash),
+          },
+        ],
+        actions: (
+          <EscrowActions
+            escrow={data.escrow}
+            connection={connection.connection}
+            wallet={connectedWallet}
+            address={address}
+          />
+        ),
+      })
+    }
+
+    if (data.payment !== undefined) {
+      const payment = data.payment
+      found.push({
+        id: 'payment',
+        kind: 'payment',
+        title: 'Rent schedule',
+        meta: 'Schedule · append-only',
+        state: payment.inArrears ? 'In arrears' : 'Up to date',
+        tone: payment.inArrears ? 'danger' : 'ok',
+        amountLabel: 'Rent per period',
+        amount: formatRentAmount(payment.asset, payment.amount),
+        facts: [
+          { label: 'Period', value: formatPeriod(payment.period) },
+          { label: 'Next due', value: formatDateTime(payment.nextDue) },
+          {
+            label: 'Tenant',
+            value: shortAddress(payment.tenant),
+          },
+          {
+            label: 'Receipts',
+            value: `${payment.payments.length}`,
+          },
+        ],
+        body: <PaymentHistoryTable payment={payment} />,
+      })
+    }
+
+    return found
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lease.data, connection.connection, connectedWallet, address])
+
+  const isLandlord =
+    lease.data !== undefined &&
+    (isSamePaymentKey(address, lease.data.escrow?.landlord) ||
+      isSamePaymentKey(address, lease.data.payment?.landlord))
+
+  const receipts = lease.data?.payment?.payments.length ?? 0
+  const disputes = leases.filter((item) => item.state === 'in dispute').length
+
+  const roleTone =
+    !connected
+      ? 'offline'
+      : lease.status !== 'ready'
+        ? 'pending'
+        : leases.length === 0
+          ? 'pending'
+          : isLandlord
+            ? 'signing'
+            : 'observer'
+
+  const roleLabel = !connected
+    ? 'Wallet not connected'
+    : lease.status !== 'ready'
+      ? 'Reading the chain…'
+      : leases.length === 0
+        ? 'Connected — no leases'
+        : isLandlord
+          ? 'Signing as landlord'
+          : 'Read-only — not the landlord'
 
   return (
-    <div>
-      <h2>Landlord dashboard</h2>
-      <p>D1.1/D1.2 build here — landlord dashboard + owner wallet connect.</p>
+    <div className="page">
+      <PageHeader
+        eyebrow="Landlord console"
+        title="Leases & settlement"
+        lede={`Every escrow and every rent schedule that names you, read from ${DEPLOYMENT.network} — and the unsigned transactions that settle them.`}
+        aside={<RoleChip tone={roleTone}>{roleLabel}</RoleChip>}
+      />
 
-      <WalletConnect />
+      {lease.status === 'loading' && (
+        <LoadingState label="Reading your leases from the chain…" />
+      )}
 
-      <div className="placeholder-box">
-        <p>Placeholder for D1.1: dashboard content (escrow status, rent schedule, arrears, etc.)</p>
-        {smokeTest && (
+      {lease.status === 'error' && (
+        <ErrorSummary
+          title="The leases could not be read"
+          message={lease.error ?? 'Unknown error'}
+          onRetry={lease.reload}
+        >
           <p>
-            off-chain import smoke test: <code>{smokeTest.depositEscrowContractName}</code> /{' '}
-            <code>{smokeTest.paymentContractName}</code> resolved (language version{' '}
-            <code>{smokeTest.languageVersion}</code>).
+            Check that <code>VITE_DEMETER_API_KEY</code> is set in{' '}
+            <code>frontend/.env.local</code> and that the network answers.
           </p>
-        )}
+        </ErrorSummary>
+      )}
+
+      {lease.status === 'ready' && (
+        <>
+          {lease.data?.paymentError !== undefined && (
+            <ErrorSummary
+              title="The rent schedule could not be read"
+              message={lease.data.paymentError}
+              onRetry={lease.reload}
+            />
+          )}
+
+          {connected && leases.length > 0 && !isLandlord && (
+            <Notice tone="warn">
+              This wallet is not the landlord of these leases — the view is
+              read-only for it.
+            </Notice>
+          )}
+
+          {!connected && (
+            <Notice tone="info">
+              Connect a wallet to build a settlement transaction. Reading
+              needs no key.
+            </Notice>
+          )}
+
+          {leases.length > 0 && (
+            <div className="stat-strip" aria-label="Portfolio summary">
+              <div className="stat">
+                <span className="stat__label">Leases</span>
+                <span className="stat__value">{leases.length}</span>
+                <span className="stat__meta">escrow + schedule</span>
+              </div>
+              <div className="stat">
+                <span className="stat__label">Receipts</span>
+                <span className="stat__value">{receipts}</span>
+                <span className="stat__meta">append-only</span>
+              </div>
+              <div className="stat">
+                <span className="stat__label">Disputes</span>
+                <span
+                  className={
+                    disputes > 0 ? 'stat__value is-warn' : 'stat__value'
+                  }
+                >
+                  {disputes}
+                </span>
+                <span className="stat__meta">2-of-3 quorum</span>
+              </div>
+            </div>
+          )}
+
+          <section className="lease-section" aria-labelledby="leases-heading">
+            <div className="section-head">
+              <div>
+                <p className="section-head__eyebrow">On chain</p>
+                <h2 className="section-head__title" id="leases-heading">
+                  Leases
+                </h2>
+              </div>
+              <span className="chip">
+                {leases.length} {leases.length === 1 ? 'record' : 'records'}
+              </span>
+            </div>
+
+            {leases.length === 0 ? (
+              <EmptyState
+                title="No leases yet"
+                hint="No escrow and no rent schedule name this deployment's landlord."
+              />
+            ) : (
+              <ul className="lease-list">
+                {leases.map((item, index) => (
+                  <li
+                    className="lease-card"
+                    key={item.id}
+                    style={{ animationDelay: `${index * 60}ms` }}
+                  >
+                    <div className="lease-card__head">
+                      <div className="lease-card__identity">
+                        <span
+                          className={
+                            item.kind === 'escrow'
+                              ? 'tile tile--violet'
+                              : 'tile tile--gold'
+                          }
+                          aria-hidden="true"
+                        >
+                          {item.kind === 'escrow' ? (
+                            <ShieldIcon />
+                          ) : (
+                            <ReceiptIcon />
+                          )}
+                        </span>
+                        <div>
+                          <h3 className="lease-card__title">{item.title}</h3>
+                          <p className="lease-card__meta">{item.meta}</p>
+                        </div>
+                      </div>
+                      <StatusBadge tone={item.tone}>
+                        {item.state}
+                      </StatusBadge>
+                    </div>
+
+                    <div className="lease-card__summary">
+                      <div className="lease-card__amount">
+                        <span className="label">{item.amountLabel}</span>
+                        <Amount label={item.amount} size="lg" />
+                      </div>
+                      <dl className="fact-grid">
+                        {item.facts.map((fact) => (
+                          <div className="fact-grid__item" key={fact.label}>
+                            <dt>{fact.label}</dt>
+                            <dd>{fact.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+
+                    {item.body}
+                    {item.actions}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <details className="details">
+            <summary className="details__summary">
+              <span>Deployment details</span>
+              <ChevronDownIcon className="details__chevron" />
+            </summary>
+            <div className="details__body">
+              <dl className="kv">
+                <div>
+                  <dt>Network</dt>
+                  <dd className="mono">{DEPLOYMENT.network}</dd>
+                </div>
+                <div>
+                  <dt>Escrow script</dt>
+                  <dd>
+                    <code>{DEPLOYMENT.escrow.address}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Escrow created in</dt>
+                  <dd>
+                    <a
+                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {DEPLOYMENT.escrow.createTxHash.slice(0, 20)}…
+                      <ExternalIcon size={13} />
+                    </a>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Payment protocol</dt>
+                  <dd>
+                    <code>{DEPLOYMENT.payment.address}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Off-chain package</dt>
+                  <dd className="mono">
+                    {smokeTest.depositEscrowContractName} ·{' '}
+                    {smokeTest.paymentContractName}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The rent receipts, oldest first — the same history the tenant sees. */
+function PaymentHistoryTable({ payment }: { payment: PaymentState }) {
+  if (payment.payments.length === 0) {
+    return (
+      <EmptyState
+        title="No payments recorded yet"
+        hint="The first payment will show up here, and every later one is appended."
+        icon={<ReceiptIcon />}
+      />
+    )
+  }
+  return (
+    <div className="table-block">
+      <div className="table-block__head">
+        <h4 className="section-head__title">Receipts</h4>
+        <span className="chip">
+          {payment.payments.length}{' '}
+          {payment.payments.length === 1 ? 'receipt' : 'receipts'}
+        </span>
+      </div>
+      <div className="table-wrap">
+        <table className="data-table">
+          <caption className="visually-hidden">
+            Rent payments, oldest first
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Due</th>
+              <th scope="col">Paid</th>
+              <th scope="col" className="num">
+                Amount
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {payment.payments.map((receipt, index) => (
+              <tr
+                key={receipt.index}
+                style={{ animationDelay: `${index * 40}ms` }}
+              >
+                <td className="row-index">
+                  {String(receipt.index + 1).padStart(2, '0')}
+                </td>
+                <td>{formatDateTime(receipt.due)}</td>
+                <td>{formatDateTime(receipt.paidAt)}</td>
+                <td className="num amount-cell">
+                  {formatRentAmount(payment.asset, receipt.amount)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   )
