@@ -2,13 +2,36 @@
  *
  * Direction: a ledger instrument, not a marketing dashboard. Dark indigo
  * canvas, violet for the protocol, gold for money, sky for on-chain links,
- * mono for every value that comes from the chain. Fira Code for data, Fira
+ * mono for every value that comes from the chain. Iosevka for data, Fira
  * Sans for the interface, Space Grotesk for the few display lines.
  *
  * Every state is written in words as well as in colour: a badge never relies
  * on its hue alone. Text tokens are chosen to clear 4.5:1 on the surface they
  * sit on (see DESIGN.md for the measured pairs).
  */
+
+/* Data type — Iosevka, self-hosted. The two files are pyftsubset extracts of
+ * the @fontsource/iosevka 5.3.1 woff2 build (Iosevka 22.1.2, SIL OFL 1.1,
+ * see public/fonts/OFL.txt). The upstream latin file is ~1 MB per weight
+ * because it carries Iosevka's whole symbol repertoire; the subset covers
+ * Latin-1 + Latin Extended-A and the four non-ASCII glyphs this UI prints
+ * (— – … · →). Regeneration command and the exact range are in DESIGN.md.
+ * Two weights only: 400 for data, 500 for amounts. */
+@font-face {
+  font-family: 'Iosevka';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/iosevka-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Iosevka';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/iosevka-500.woff2') format('woff2');
+}
 
 :root {
   /* surfaces */
@@ -87,7 +110,7 @@
   /* type */
   --font-sans: 'Fira Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
     sans-serif;
-  --font-mono: 'Fira Code', ui-monospace, 'SFMono-Regular', Menlo, Consolas,
+  --font-mono: 'Iosevka', ui-monospace, 'SFMono-Regular', Menlo, Consolas,
     monospace;
   --font-display: 'Space Grotesk', var(--font-sans);
 
@@ -179,7 +202,7 @@ svg {
 
 code {
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 0.9em;
   background: rgba(139, 92, 246, 0.08);
   border: 1px solid rgba(139, 92, 246, 0.2);
   border-radius: var(--radius-xs);
@@ -264,7 +287,7 @@ code {
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 .num {
@@ -289,7 +312,7 @@ code {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.01em;
   line-height: 1;
   white-space: nowrap;
 }
@@ -1044,7 +1067,7 @@ code {
   background: rgba(255, 255, 255, 0.03);
   color: var(--color-muted-foreground);
   font-family: var(--font-mono);
-  font-size: 0.6563rem;
+  font-size: 0.6875rem;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -1129,7 +1152,7 @@ code {
   margin: 3px 0 0;
   color: var(--color-foreground);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.7813rem;
   line-height: 1.4;
 }
 
@@ -1196,7 +1219,7 @@ code {
   border-collapse: collapse;
   color: var(--color-foreground);
   font-family: var(--font-mono);
-  font-size: 0.7813rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1368,7 +1391,7 @@ code {
 .fact-grid__item dd {
   margin: 4px 0 0;
   color: var(--color-foreground);
-  font-size: 0.75rem;
+  font-size: 0.7813rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -1388,7 +1411,7 @@ code {
   border-top: 1px solid var(--color-border-subtle);
   color: var(--color-primary-soft);
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.7188rem;
   text-decoration: none;
 }
 
@@ -1727,7 +1750,7 @@ code {
   background: rgba(255, 255, 255, 0.025);
   color: var(--color-muted-foreground);
   font-family: var(--font-mono);
-  font-size: 0.5938rem;
+  font-size: 0.625rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -1743,7 +1766,7 @@ code {
   overflow: auto;
   color: #cbd5e1;
   font-family: var(--font-mono);
-  font-size: 0.7188rem;
+  font-size: 0.75rem;
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -2035,8 +2058,8 @@ code {
 
 .site-footer__script {
   font-family: var(--font-mono);
-  font-size: 0.6563rem;
-  letter-spacing: -0.01em;
+  font-size: 0.6875rem;
+  letter-spacing: 0;
 }
 
 /* ----------------------------------------------------------------- landing */
@@ -2690,7 +2713,7 @@ code {
 
   .data-table {
     min-width: 0;
-    font-size: 0.6875rem;
+    font-size: 0.7188rem;
   }
 
   .data-table th {

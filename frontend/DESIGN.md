@@ -11,7 +11,69 @@ deep indigo with a faint 56px grid and a single violet glow behind the
 header. Cards are layered surfaces, never floating glass. Money is gold; the
 protocol is violet; on-chain links are sky; state is green, gold or red
 **and** a word. Display type is Space Grotesk, interface type is Fira Sans,
-and every value that came from the chain is Fira Code.
+and every value that came from the chain is Iosevka.
+## Type
+
+Three faces, three jobs. Nothing here is decorative: each family marks where a
+value came from.
+
+| Face | Role | Loaded |
+|---|---|---|
+| Iosevka 400 / 500 | every value that came from the chain: amounts, addresses, hashes, UTC timestamps, receipt numbers, CBOR, the script hash in the footer | self-hosted, `public/fonts/*.woff2`, preloaded |
+| Fira Sans 400 / 500 / 600 | interface: labels, buttons, paragraphs, table headers, the `ADA` unit | Google Fonts |
+| Space Grotesk 400–700 | display: page titles, card titles, the stat and vault figures | Google Fonts |
+
+**Why Iosevka for data.** The mono is the voice of the chain, not a second body
+face. Iosevka is narrow (0.5em advance against Fira Code's 0.6em), tall and
+plainly mechanical: it reads like an instrument readout, and it buys horizontal
+room in the receipt table and the CBOR block, which are the two places where
+the width was tight. Its default zero is slashed, which is exactly the "this is
+really machine data" signal we wanted for hashes and addresses — so no
+`font-feature-settings` is needed (`cv76` 1 is the unslashed alternative in
+this build; we keep the default). One consequence accepted on purpose: the
+slashed zero also shows in the gold amounts, because the same table column
+carries dates, amounts and hashes and a per-element variant would read as an
+inconsistency.
+
+**Why it is subset, not the npm package as-is.** `@fontsource/iosevka` 5.3.1
+does ship woff2, but its `latin` file is **984 KB per weight** (it carries
+Iosevka's whole symbol repertoire: box drawing, maths, arrows) — a three-weight
+import would be ~3 MB for a console that prints hex, digits and ASCII letters.
+The two files in `public/fonts/` are `pyftsubset` extracts of that same 5.3.1
+build (Iosevka 22.1.2, SIL OFL 1.1 — licence text next to the fonts):
+
+```sh
+pyftsubset iosevka-latin-400-normal.woff2 \
+  --unicodes="U+0020-007E,U+00A0-017F,U+2013,U+2014,U+2018,U+2019,U+201C,U+201D,U+2026,U+00B7,U+2192,U+00D7,U+2212" \
+  --layout-features="calt,ccmp,locl" \
+  --flavor=woff2 --output-file=iosevka-400.woff2
+```
+
+Latin-1 + Latin Extended-A, plus the four non-ASCII glyphs the UI actually
+prints (`— – … · →`). 24.5 KB (400) and 24.7 KB (500); 48 KB for both, against
+the 106 KB of Google-hosted Fira Code latin it replaced (three weights). Chain
+data no longer depends on an external origin at all; a glyph outside the range
+falls back to the system mono per character, which is the correct failure.
+
+**No variable build.** `@fontsource-variable/iosevka` does not exist, and
+upstream publishes one static build per variant — there is no weight axis to
+bind. Variants evaluated and rejected: Iosevka Curly (the curly brackets and
+braces only show up in code this console does not print), Iosevka Aile and
+Etoile (proportional/display faces, not data faces), and the Nerd Font TTF
+builds on the team's disk (14 MB each and full of icons that would never be
+used in a browser bundle).
+
+**Fine adjustments made for the narrower fit.** The em size is not neutral when
+a face changes width, so the small mono blocks were raised by ~0.5px: receipt
+table 12.5 → 13px (11.5px at 375px), CBOR 11.5 → 12px, CBOR bar 9.5 → 10px,
+address chip 11.5 → 12px, footer script hash 10.5 → 11px, the transaction link
+11 → 11.5px, facts/meta values and chips +0.5px, inline `code` 0.86 → 0.9em.
+Tracking was measured, not guessed, on a four-step 64px comparison: `.mono`
+drops its old -0.01em (Iosevka's own sidebearings are already tight) and
+`.amount` goes from -0.035em to -0.01em — the old value collided at Iosevka's
+narrower fit. `tabular-nums` stays wherever it already was; the table's
+`overflow-x` still owns horizontal overflow and the page itself does not scroll
+sideways at 1440 or 375.
 ## Tokens (`src/index.css`)
 
 | Group | Tokens |
@@ -69,7 +131,7 @@ it sits on.
 1. `--design-system "crypto web3 fintech dashboard dark neon precise" --density 8 --motion 5 --variance 6` — kept the Swiss grid and the gold-trust/purple-tech palette; discarded the landing "Trust & Authority" section list (this is an app, not a landing). Took the stagger idea but implemented it in CSS, avoiding a GSAP dependency.
 2. `--domain style "crypto web3 futuristic glass dark"` — cyberpunk was too neon/glitch; spatial/liquid glass was rejected as the surface language. Took terminal discipline: mono data, dark canvas, restrained glow.
 3. `--domain color "dark crypto purple gold precision"` — the NFT/Web3 palette is exactly the project's existing tokens (`#0F0F23`, `#1E1D35`, `#4C1D95`, `#8B5CF6`, `#FBBF24`). Kept them, added layered surfaces and sky for chain links.
-4. `--domain typography "crypto dashboard monospace display"` — "Dashboard Data" (Fira Code + Fira Sans) confirmed. Rejected Orbitron as a landing font; added Space Grotesk for display lines only.
+4. `--domain typography "crypto dashboard monospace display"` — "Dashboard Data" (Fira Code + Fira Sans) confirmed. Rejected Orbitron as a landing font; added Space Grotesk for display lines only. The data face was later replaced with a subset of Iosevka — see **Type** above.
 5. `--domain ux "focus visible keyboard navigation"` — visible focus on every control and a logical tab order; verified in the browser.
 6. `--domain ux "empty state loading skeleton"` — stable skeleton with `aria-busy`, empty states with a hint/action instead of blank panels.
 7. `--domain ux "error summary validation feedback"` — focusable `role="alert"` summary, focus moved after a failed submission, retry action retained.
