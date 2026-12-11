@@ -190,6 +190,11 @@ reproducible. **Both the first real `createDeposit` and the first real
 "Preprod tx" columns below. D3a is done; D3b (documenting it, this section)
 is this commit.
 
+Both published transactions were read back from preprod and every published
+address was recomputed from the code that produces it — see
+"Validator coverage" below and
+[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md).
+
 Reproduce the deployment from a machine with normal internet access:
 
 ```bash
@@ -224,17 +229,44 @@ testnet addresses, which are safe to publish.
 | Tenant | `addr_test1qz9gpa3gc5fek7q04sp2kku4d9k3parsyu2wgpyy87zsjz8upm6aehjft43dgcwxpxp42vfvlaq9v5cg6w78gzv687hq86kugr` | `8a80f628c5139b780fac02ab5b95696d10f4702714e404843f850908` |
 | Arbiter | `addr_test1qqwfjptxdauswmn557yhwrp97j4nvf9nhthg28dkdvae0d4kwvhtrepaenh9ny6582mvs97uuzqrwkfjjndrk9ygvars6hj5s3` | `1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6` |
 
+None of these three has any on-chain history on preprod: they were generated
+offline and never funded.
+
 The arbiter's key hash above is the **deployment constant** applied to
 `deposit_escrow` below — this branch made that choice for the first time
 (previously open — see `docs/d3a-preprod-deploy.md`). Revisit it before any
 mainnet deployment if Gonzalo/Juan want a different arbiter.
+
+### Parties of the deployed preprod transactions
+
+The two transactions in the table below were signed by **different wallets**
+than the demo wallets above. These are the addresses the deployed datums
+actually name — read back from chain, not restated:
+
+| Role | Address (testnet) | Payment key hash | On preprod |
+|------|---|---|---|
+| Escrow tenant & schedule tenant (funded both transactions) | `addr_test1qqqj4087022fccqtuqk7enp024fggvndw6awk8u7xlsvxqgzxflp242qyzkzz7grxqnpt5xsxr5aphxlxnfdegalnwmqdlxxg9` | `012abcfe7a949c600be02deccc2f555284326d76baeb1f9e37e0c301` | 9,947.622391 ₳, 1 UTxO |
+| Escrow landlord & schedule landlord | `addr_test1qzvmfwhd6h0ccp3eeq9d85t6q7yflyeg8gcljannkns652plchvam0wuf7g42wrpnzv7495ddn6fdyg4cu3g4gsdsawsdzprps` | `99b4baedd5df8c0639c80ad3d17a07889f93283a31f97673b4e1aa28` | no history (never funded) |
+
+Their mnemonics are not in this repo and not recoverable from it — they live
+with whoever holds them, out of band, like the arbiter's.
 
 ### Deployed script addresses / policy IDs
 
 | Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
 |---|---|---|---|---|
 | `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
-| `payment_schedule` (B2, mint) + `payment` (spend) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
+| `payment_schedule` (B2, mint) + `payment` (spend) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` (mint only) | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
+
+**Validator coverage.** The hackathon rule is at least one real transaction per
+validator. The table above covers `deposit_escrow` (B1) and `payment_schedule`
+(B2, mint). Two are still missing: `payment` (B2, spend — the `registerPayment`
+call) and `deposit_escrow`'s dispute path (B3 — `startDispute` and
+`resolveDispute`). Both are blocked on the signing key of the tenant wallet,
+which is not in this repo; see
+[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md) for the exact
+block, for the transactions that are already built and waiting for a
+signature, and for the provider path that works without an API key.
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
 built blueprint and the arbiter key hash above (`applyParamsToScript`, the
@@ -254,6 +286,18 @@ import("./dist/escrow.js").then(async ({ getDepositEscrowScript }) => {
   console.log("address:", serializePlutusScript({ code: script, version: "V3" }, undefined, 0, false).address);
 });'
 ```
+
+The same check, plus the chain-side half (the transactions really are on
+preprod, the policy id really comes from the seed UTxO the schedule
+transaction spent), is one command away:
+
+```bash
+cd off-chain && npx tsx scripts/verify-preprod-evidence.ts
+# or: just -f off-chain/Justfile verify-evidence
+```
+
+It reads the numbers out of this README rather than from a copy of them, so
+if the README drifts from the code, it fails.
 
 ## Pitch (PDF)
 

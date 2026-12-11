@@ -27,6 +27,18 @@ test: _install
 dev: _install
     npm run start
 
+# Check the README's deployed values against the code that produces them and
+# against preprod. No secrets, no API key: it reads the chain through Koios.
+# Exits non-zero when the README and the code (or the chain) disagree.
+verify-evidence: _install
+    npx tsx scripts/verify-preprod-evidence.ts
+
+# Build (and, with MNEMONIC_TENANT / MNEMONIC_LANDLORD / MNEMONIC_ARBITER,
+# sign and send) the preprod transactions that are still missing: the B2
+# spend and the B3 dispute. See docs/handoff-d3b-preprod.md.
+prepare-preprod: _install
+    npx tsx scripts/prepare-preprod-txs.ts
+
 # Create a gift card: mint a token and lock <lovelace> at the script address.
 # Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
 # to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see

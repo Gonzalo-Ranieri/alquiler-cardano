@@ -1,20 +1,35 @@
 # D3a — deploy validators to preprod: status
 
 **Date:** 2026-12-11
-**Outcome:** blocked on live preprod execution by a hard sandbox network wall. Everything that does not require reaching a Cardano provider, a faucet, or a block explorer has been done and verified. This document says precisely what is done, what is derived-but-unexecuted, and what a human needs to do to finish.
+**Outcome:** two transactions are on preprod (B1 `createDeposit`, B2
+`createSchedule` mint). The B2 **spend** and the B3 **dispute** are still
+missing: they are built and locally evaluated, and they are waiting for the
+signing key of the wallet that owns the preprod funds. The provider side is
+**not** a blocker — Koios reaches preprod without an API key. See
+[`docs/handoff-d3b-preprod.md`](handoff-d3b-preprod.md) for the current,
+verified account; the sections below are kept as the original account of how
+this got here.
 
 ## What this covers (and doesn't)
 
 Ticket D3a's Definition of Done is: *script addresses and policy IDs obtained
 and verified on a preprod explorer*, with *at least one transaction per
-validator executed successfully on preprod*. **No transaction has been
-submitted to preprod.** The sandbox this branch was built in has no outbound
-network path to any Cardano provider (Demeter, Blockfrost, Koios), the
-Cardano testnets faucet, or a block explorer — see "The blocker" below. The
-acceptance criteria are therefore not met yet; this is prep work plus an
-honest account of what's left.
+validator executed successfully on preprod*.
+
+**Two of the three validators have a transaction on preprod** — `deposit_escrow`
+(B1) and `payment_schedule` (B2, mint) — and both were read back from the
+chain and from the live explorer. **Two are missing**: `payment` (B2, spend)
+and the dispute path of `deposit_escrow` (B3). Both are blocked on one
+secret: the mnemonic of the tenant wallet, which is not in this repository
+and is not recoverable from it. The acceptance criteria are therefore not met
+yet.
 
 ## What was done
+
+Kept as the original, offline account of this ticket — it explains where every
+number in the README came from. Two of the derived values have since been
+confirmed on chain, and the demo wallets named in it are **not** the wallets
+the deployed transactions use (see the handoff).
 
 1. **On-chain blueprint built and tested.** `just -f on-chain/Justfile build`
    now succeeds and regenerates `blueprint/plutus.json` with all validators
@@ -74,6 +89,17 @@ honest account of what's left.
 
 ## The blocker
 
+**Superseded — see [`handoff-d3b-preprod.md`](handoff-d3b-preprod.md) for the
+measured state.** The network wall described below is gone: `preprod.koios.rest`
+(reads **and** submissions, no API key), `preprod.cardanoscan.io` (readable
+from a real browser — its API is behind a Cloudflare challenge) and
+`cardano-preprod.blockfrost-m1.dmtr.host` (reachable, but `HTTP 401` without
+a key) are all reachable now. What is left is the **signing key**, and a
+faucet that needs either an IOG-issued API key or a human to clear a captcha.
+
+The original account, kept because it explains where every number in the
+README came from:
+
 This sandbox's outbound network allowlist does not include any Cardano
 infrastructure host. Confirmed directly (all failed as
 `connect_rejected, HTTP 403` from the environment's own proxy, i.e. refused
@@ -96,32 +122,31 @@ anticipated ("no outbound HTTPS to a provider").
 
 ## What a human needs to do to finish D3a/D3b
 
-1. **Get a preprod provider key.** Sign up at <https://demeter.run> (or
-   Blockfrost/Koios — the rules accept any of the three) from a machine with
-   normal internet access, and put the key in `DEMETER_API_KEY` in a local
-   `.env` (never commit it — `.env.example` already documents the variable
-   and is unchanged in shape by this branch).
-2. **Fund the three demo wallets** (or your own set, regenerated with
-   `off-chain/scripts/gen-wallet.mjs`) from
-   <https://docs.cardano.org/cardano-testnets/tools/faucet> — all three
-   testnet addresses are in the README.
-3. **Run the real transactions**, one per validator:
-   - B1: `DepositEscrowContract.createDeposit(...)`, then `release` or
-     `refund` — see `off-chain/src/escrow.ts` and
-     `off-chain/src/escrow.integration.test.ts` for the exact call shape.
-   - B2: `PaymentContract.createSchedule(...)` then `registerPayment(...)` —
-     `off-chain/src/payment.ts`.
+Updated for the current state — the full version is in
+[`handoff-d3b-preprod.md`](handoff-d3b-preprod.md).
+
+1. **Get the mnemonic of the tenant wallet.** Not a provider key: Koios
+   reaches preprod without one. The tenant wallet owns the preprod funds and
+   is the tenant of both the escrow and the schedule, so its signature is
+   required by the B2 spend and by the dispute. The landlord's (or the
+   arbiter's) mnemonic is the second signature the B3 quorum needs.
+2. **Fund the demo wallets** (or your own set, regenerated with
+   `off-chain/scripts/gen-wallet.mjs`) — the current IOG faucet asks for an
+   API key and a captcha; see the handoff for what was tried.
+3. **Run the two remaining transactions.** They are already built against the
+   live chain by `off-chain/scripts/prepare-preprod-txs.ts`; with the
+   mnemonics in the environment, `--submit` signs and sends them:
+   - B2: `PaymentContract.registerPayment(...)` — `off-chain/src/payment.ts`.
    - B3: `startDispute(...)` then `resolveDispute(...)` with two of the three
      parties' signatures — `off-chain/src/escrow.ts`,
-     `off-chain/src/dispute.integration.test.ts` for the pattern.
-4. **Verify each resulting address/tx on <https://preprod.cardanoscan.io>**
-   and fill the `<!-- TODO -->` placeholders this branch leaves in the
-   README's "Preprod deployment" section: B2's policy ID/address (only
-   obtainable after step 3) and the three transaction hashes.
-5. Double-check the escrow address against a fresh offline derivation
-   (`applyParamsToScript` with the arbiter key hash below) before trusting
-   it, exactly as this branch did — it costs nothing and catches a mismatched
-   blueprint early.
+     `off-chain/src/dispute.integration.test.ts` for the pattern. The
+     resolution can only be built after the dispute is on chain: its payout
+     is tagged with the disputed UTxO's own `OutputReference`.
+4. **Verify each resulting transaction** on
+   <https://preprod.cardanoscan.io/transaction/<hash>> and add the hashes to
+   the README's "Preprod tx" column.
+5. Re-run the evidence check, which recomputes every published address and
+   reads the chain: `cd off-chain && npx tsx scripts/verify-preprod-evidence.ts`.
 
 ## Note on the double-satisfaction fix
 
