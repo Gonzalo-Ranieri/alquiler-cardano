@@ -1,0 +1,34 @@
+# Frontend component (Vite + React + TypeScript) — shared scaffold for the
+# landlord (D1.1/D1.2) and tenant (D2.1/D2.2) screens.
+# Part of alquiler-cardano
+#
+# Depends on the sibling off-chain package as a local dependency
+# ("alquiler-cardano-off-chain": "file:../off-chain" in package.json) — only
+# its default (browser-safe) entry point, never the Node-only "./node"
+# subpath. Reads its own frontend/.env.local (gitignored, see .env.example)
+# for Vite-exposed (VITE_-prefixed) env vars; it does NOT read the shared
+# root ../.env (that's a Node-only pattern, see AGENTS.md).
+
+# Install dependencies only when needed — node_modules is missing, or
+# package.json changed since the last install. Keeps repeat runs fast and
+# quiet. Delete node_modules (or `just clean`) to force a fresh install.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Production build (type-checks, then builds into dist/).
+build: _install
+    @npm run --silent build
+
+# Smoke tests (Vitest) — proves the off-chain package import resolves, not a
+# real-feature test suite (there's no real feature here yet, see AGENTS.md).
+test: _install
+    @npm run --silent test
+
+# Start the Vite dev server (persistent — Ctrl-C to stop). This is the one
+# legitimately long-running mode for this component (Golden Rule 4); it is
+# NOT aggregated at the top level — run it directly.
+dev: _install
+    npm run dev
+
+clean:
+    @rm -rf node_modules dist
