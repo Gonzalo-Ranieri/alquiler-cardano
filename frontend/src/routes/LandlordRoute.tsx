@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useWallet } from '@meshsdk/react'
 import type { TxWallet } from '@meshsdk/core'
 import type { PaymentState } from 'alquiler-cardano-off-chain'
@@ -23,7 +23,6 @@ import {
 import { useLeaseData } from '../lib/useLeaseData.ts'
 import {
   offChainSmokeTest,
-  type OffChainSmokeTestResult,
 } from '../lib/offChainSmokeTest.ts'
 
 // D1.1 — the landlord's dashboard.
@@ -64,15 +63,9 @@ export default function LandlordRoute() {
     address,
     connection.error,
   )
-  const [smokeTest, setSmokeTest] = useState<OffChainSmokeTestResult | null>(
-    null,
-  )
-
   // Proves the "alquiler-cardano-off-chain" import path resolves in a browser
   // bundle — see src/lib/offChainSmokeTest.ts.
-  useEffect(() => {
-    setSmokeTest(offChainSmokeTest())
-  }, [])
+  const [smokeTest] = useState(() => offChainSmokeTest())
 
   const leases = useMemo<Lease[]>(() => {
     const data = lease.data
@@ -235,13 +228,11 @@ export default function LandlordRoute() {
         <p>
           Payment protocol: <code>{DEPLOYMENT.payment.address}</code>
         </p>
-        {smokeTest !== null && (
-          <p>
-            off-chain package resolved in the browser bundle (
-            <code>{smokeTest.depositEscrowContractName}</code>,{' '}
-            <code>{smokeTest.paymentContractName}</code>).
-          </p>
-        )}
+        <p>
+          off-chain package resolved in the browser bundle (
+          <code>{smokeTest.depositEscrowContractName}</code>,{' '}
+          <code>{smokeTest.paymentContractName}</code>).
+        </p>
       </footer>
     </div>
   )

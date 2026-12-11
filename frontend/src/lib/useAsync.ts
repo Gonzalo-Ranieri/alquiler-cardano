@@ -15,6 +15,12 @@ export type AsyncState<T> = {
   reload: () => void
 }
 
+/** Whether two dependency lists hold the same values. */
+function sameDeps(left: readonly unknown[], right: readonly unknown[]): boolean {
+  if (left.length !== right.length) return false
+  return left.every((value, index) => Object.is(value, right[index]))
+}
+
 export function useAsync<T>(
   load: () => Promise<T>,
   deps: readonly unknown[],
@@ -25,13 +31,25 @@ export function useAsync<T>(
     error?: string
   }>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const [previousDeps, setPreviousDeps] = useState<readonly unknown[]>(deps)
   const loadRef = useRef(load)
-  loadRef.current = load
+
+  // New dependencies mean the data on hand is stale: go back to loading
+  // before asking for the new one. React's documented way of adjusting state
+  // when an input changes.
+  if (!sameDeps(previousDeps, deps)) {
+    setPreviousDeps(deps)
+    setState({ status: 'loading' })
+  }
+
+  useEffect(() => {
+    loadRef.current = load
+  })
 
   useEffect(() => {
     let live = true
-    setState({ status: 'loading' })
-    loadRef.current()
+    loadRef
+      .current()
       .then((data) => {
         if (live) setState({ status: 'ready', data })
       })
