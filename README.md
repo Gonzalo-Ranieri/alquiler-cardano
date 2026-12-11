@@ -41,6 +41,7 @@ alquiler-cardano/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Vite + React + TypeScript (landlord/tenant UI)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -84,6 +85,23 @@ periodic-payment protocol (`src/payment.ts`).
 just build-off-chain
 just test-off-chain
 ```
+
+## Frontend
+
+The `frontend/` directory is a Vite + React + TypeScript app — the shared scaffold for the landlord and tenant screens (Phase 4: D1.1/D1.2/D2.1/D2.2). It wraps the app in MeshJS's `MeshProvider` and renders `<CardanoWallet />` for CIP-30 wallet connect, and imports `alquiler-cardano-off-chain` as a local (`file:../off-chain`) dependency as a smoke test that the package resolves from a browser bundle.
+
+It currently ships two placeholder routes awaiting their real screens:
+
+- `/landlord` — D1.1 (dashboard content) / D1.2 (owner wallet connect)
+- `/tenant` — D2.1 (payment screen content) / D2.2 (tenant wallet connect)
+
+```bash
+just -f frontend/Justfile dev     # Start the Vite dev server
+just -f frontend/Justfile build   # Production build
+just -f frontend/Justfile test    # Smoke tests
+```
+
+Copy `frontend/.env.example` to `frontend/.env.local` and fill in the Vite-exposed vars (`VITE_CARDANO_NETWORK`, `VITE_DEMETER_API_KEY`) before running against preprod.
 
 ## Periodic payments (B2/C2)
 
