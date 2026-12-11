@@ -5,6 +5,16 @@ import type { EscrowStateView } from 'alquiler-cardano-off-chain'
 import CopyButton from './CopyButton.tsx'
 import DownloadButton from './DownloadButton.tsx'
 import ErrorSummary from './ErrorSummary.tsx'
+import Notice from './Notice.tsx'
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  FlagIcon,
+  KeyIcon,
+  ReceiptIcon,
+  RefundIcon,
+  ScaleIcon,
+} from './icons.tsx'
 import { type ChainConnection } from '../lib/chain.ts'
 import { createEscrowContract } from '../lib/contracts.ts'
 import { DEPLOYMENT } from '../lib/deployment.ts'
@@ -82,7 +92,10 @@ export default function EscrowActions({
           built = await contract.refund(utxo)
           break
         case 'startDispute':
-          built = await contract.startDispute(utxo, isTenant ? 'tenant' : 'landlord')
+          built = await contract.startDispute(
+            utxo,
+            isTenant ? 'tenant' : 'landlord',
+          )
           break
         case 'resolveLandlord':
           built = await contract.resolveDispute(utxo, {
@@ -116,55 +129,68 @@ export default function EscrowActions({
 
   if (escrow.state === 'released' || escrow.state === 'refunded') {
     return (
-      <p className="notice">
+      <Notice tone="info">
         This escrow is {escrow.state}: it is over, and the protocol accepts no
         further action on it.
-      </p>
+      </Notice>
     )
   }
 
   return (
     <div className="escrow-actions">
-      <h5 className="panel__subtitle">Actions</h5>
-      <p className="footnote">
+      <div className="section-head">
+        <div>
+          <p className="section-head__eyebrow">Escrow controls</p>
+          <h4 className="section-head__title">Settle the deposit</h4>
+        </div>
+        <span className="chip chip--key">
+          <KeyIcon size={13} />
+          2 signatures
+        </span>
+      </div>
+
+      <p className="fine-print">
         Every action here needs two signatures — the chain counts the
-        transaction's required signers, not the witnesses it carries. The
-        browser builds the transaction and exports it; the other party signs
-        the same body in their wallet and submits it.
+        transaction&rsquo;s required signers, not the witnesses it carries. This
+        browser builds the transaction and signs with the connected key; the
+        other party signs the same body in their wallet and submits it.
       </p>
 
       {!isParty && (
-        <p className="notice notice--warn" role="status">
+        <Notice tone="warn">
           Connect the landlord or the tenant wallet to build this transaction.
-        </p>
+        </Notice>
       )}
 
-      <div className="actions">
+      <div className="action-row">
         {escrow.state === 'active' && (
           <>
             <button
               type="button"
-              className="btn"
+              className="btn btn--primary"
               disabled={!canBuild || state.status === 'building'}
               onClick={() => build('release')}
             >
-              {ACTION_LABELS.release}
+              <ArrowUpRightIcon />
+              <span>{ACTION_LABELS.release}</span>
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn btn--secondary"
               disabled={!canBuild || state.status === 'building'}
               onClick={() => build('refund')}
             >
-              {ACTION_LABELS.refund}
+              <RefundIcon />
+              <span>{ACTION_LABELS.refund}</span>
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn btn--danger"
               disabled={!canBuild || state.status === 'building'}
               onClick={() => build('startDispute')}
             >
-              {ACTION_LABELS.startDispute}
+              <FlagIcon />
+              <span>{ACTION_LABELS.startDispute}</span>
             </button>
           </>
         )}
@@ -172,26 +198,28 @@ export default function EscrowActions({
           <>
             <button
               type="button"
-              className="btn"
+              className="btn btn--primary"
               disabled={!canBuild || state.status === 'building'}
               onClick={() => build('resolveLandlord')}
             >
-              {ACTION_LABELS.resolveLandlord}
+              <ScaleIcon />
+              <span>{ACTION_LABELS.resolveLandlord}</span>
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn btn--secondary"
               disabled={!canBuild || state.status === 'building'}
               onClick={() => build('resolveTenant')}
             >
-              {ACTION_LABELS.resolveTenant}
+              <ScaleIcon />
+              <span>{ACTION_LABELS.resolveTenant}</span>
             </button>
           </>
         )}
       </div>
 
       {state.status === 'building' && (
-        <p className="footnote" role="status">
+        <p className="fine-print" role="status">
           Building the transaction…
         </p>
       )}
@@ -210,24 +238,72 @@ export default function EscrowActions({
       )}
 
       {state.status === 'ready' && (
-        <div className="export">
-          <h5 className="panel__subtitle">
-            {ACTION_LABELS[state.export.action]} — unsigned transaction
-          </h5>
-          <p className="footnote">
-            Transaction{' '}
-            <code>{state.export.txHash.slice(0, 16)}…</code>. Still missing a
-            signature:{' '}
-            {state.export.missing.length === 0
-              ? 'nobody — this transaction is ready to submit'
-              : state.export.missing.join(', ')}
-            . Send the CBOR below to the other party: they sign it in their
-            wallet (a partial signature) and submit it.
-          </p>
-          <pre className="cbor" aria-label="The unsigned transaction, in CBOR hex">
-            {state.export.cbor}
-          </pre>
-          <div className="actions">
+        <div className="tx-export">
+          <div className="tx-export__head">
+            <span className="tile tile--violet" aria-hidden="true">
+              <ReceiptIcon />
+            </span>
+            <div className="tx-export__identity">
+              <h5 className="tx-export__title">
+                {ACTION_LABELS[state.export.action]}
+              </h5>
+              <p className="tx-export__meta">
+                Unsigned transaction · tx{' '}
+                <code title={state.export.txHash}>
+                  {state.export.txHash.slice(0, 16)}…
+                </code>
+              </p>
+            </div>
+            <span
+              className={
+                state.export.missing.length === 0
+                  ? 'chip chip--ok'
+                  : 'chip chip--warn'
+              }
+            >
+              {state.export.missing.length === 0
+                ? 'Ready to submit'
+                : 'Awaiting signature'}
+            </span>
+          </div>
+
+          <div className="signer-panel">
+            <span className="signer-panel__label">
+              Signatures still needed
+            </span>
+            {state.export.missing.length === 0 ? (
+              <span className="signer-chip signer-chip--ok">
+                <CheckIcon size={13} />
+                none — ready to submit
+              </span>
+            ) : (
+              <ul className="signer-chips">
+                {state.export.missing.map((role) => (
+                  <li className="signer-chip" key={role}>
+                    <KeyIcon size={13} />
+                    {role}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="cbor-frame">
+            <div className="cbor-frame__bar">
+              <span className="cbor-frame__tag">CBOR · HEX</span>
+              <span className="cbor-frame__meta">
+                {state.export.cbor.length} chars
+              </span>
+            </div>
+            <pre
+              className="cbor"
+              aria-label="The unsigned transaction, in CBOR hex"
+            >
+              {state.export.cbor}
+            </pre>
+          </div>
+
+          <div className="action-row">
             <CopyButton text={state.export.cbor} label="Copy CBOR" />
             <DownloadButton
               text={state.export.cbor}
@@ -235,6 +311,12 @@ export default function EscrowActions({
               label="Download CBOR"
             />
           </div>
+
+          <p className="fine-print">
+            Send the CBOR above to the other signer: they sign it in a CIP-30
+            wallet (a partial signature) and submit the signed transaction.
+            Sharing the body is safe — it carries no key.
+          </p>
         </div>
       )}
     </div>

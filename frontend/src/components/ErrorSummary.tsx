@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 
+import { AlertTriangleIcon } from './icons.tsx'
+
 /**
  * The summary of a failure: what broke, and what to do about it.
  *
@@ -38,16 +40,25 @@ export default function ErrorSummary({
       aria-labelledby={titleId}
       ref={container}
     >
-      <h3 className="error-summary__title" id={titleId}>
-        {title}
-      </h3>
-      <p className="error-summary__message">{message}</p>
-      {children}
-      {onRetry !== undefined && (
-        <button type="button" className="btn btn--secondary" onClick={onRetry}>
-          {retryLabel}
-        </button>
-      )}
+      <span className="error-summary__icon" aria-hidden="true">
+        <AlertTriangleIcon />
+      </span>
+      <div className="error-summary__body">
+        <h3 className="error-summary__title" id={titleId}>
+          {title}
+        </h3>
+        <p className="error-summary__message">{message}</p>
+        {children}
+        {onRetry !== undefined && (
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={onRetry}
+          >
+            {retryLabel}
+          </button>
+        )}
+      </div>
     </div>
   )
 }

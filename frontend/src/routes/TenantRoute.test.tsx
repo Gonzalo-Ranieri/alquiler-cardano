@@ -147,7 +147,15 @@ describe('TenantRoute', () => {
 
     expect(await screen.findByText('Security deposit')).toBeTruthy()
     expect(await screen.findByText('active')).toBeTruthy()
-    expect(await screen.findByText('100 ADA')).toBeTruthy()
+    // The amount is split into a value and a unit for typography, so match
+    // the element's full text rather than its direct text nodes.
+    expect(
+      await screen.findByText(
+        (_content, element) =>
+          element?.classList.contains('amount') === true &&
+          element.textContent?.trim() === '100 ADA',
+      ),
+    ).toBeTruthy()
   })
 
   it('refuses to pay from a wallet that is not the tenant', async () => {

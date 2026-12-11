@@ -1,3 +1,5 @@
+import { DownloadIcon } from './icons.tsx'
+
 /**
  * Save a value to a file.
  *
@@ -27,7 +29,8 @@ export default function DownloadButton({
 
   return (
     <button type="button" className="btn btn--secondary" onClick={download}>
-      {label}
+      <DownloadIcon />
+      <span>{label}</span>
     </button>
   )
 }

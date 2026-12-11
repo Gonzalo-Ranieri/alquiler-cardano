@@ -1,18 +1,38 @@
 import { CardanoWallet, useWallet } from '@meshsdk/react'
 
-// Shared CIP-30 wallet-connect widget (scaffold task item 4). Both the
-// landlord routes (D1.2) and the tenant routes (D2.2) need a connected
-// wallet — this proves MeshJS/CIP-30 connect is wired end to end so neither
-// ticket has to build it from scratch.
+import { WalletIcon } from './icons.tsx'
+
+// Shared CIP-30 wallet-connect widget. The button is MeshJS's (it opens the
+// wallet picker and handles the CIP-30 handshake); everything around it is
+// the console's own chrome. Both landlord and tenant routes rely on the same
+// wallet state through MeshProvider in `main.tsx`.
 export default function WalletConnect() {
   const { connected, name } = useWallet()
 
+  const walletName =
+    typeof name === 'string' && name !== '' ? name : 'Wallet'
+
   return (
-    <div>
-      <CardanoWallet />
-      <p>
-        {connected ? `Connected: ${name}` : 'No wallet connected yet.'}
-      </p>
+    <div className="wallet-connect">
+      <span
+        className={
+          connected
+            ? 'wallet-connect__status is-connected'
+            : 'wallet-connect__status'
+        }
+        aria-live="polite"
+      >
+        <span className="wallet-connect__dot" aria-hidden="true" />
+        <span className="wallet-connect__icon" aria-hidden="true">
+          <WalletIcon size={14} />
+        </span>
+        <span className="wallet-connect__text">
+          {connected ? `${walletName} connected` : 'No wallet connected'}
+        </span>
+      </span>
+      <div className="wallet-connect__action">
+        <CardanoWallet isDark label="Connect wallet" />
+      </div>
     </div>
   )
 }

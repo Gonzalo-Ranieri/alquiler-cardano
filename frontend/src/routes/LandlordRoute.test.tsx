@@ -129,7 +129,15 @@ describe('LandlordRoute', () => {
     // The escrow is in dispute, the rent is up to date — both spelled out.
     expect(await screen.findByText('in dispute')).toBeTruthy()
     expect(await screen.findByText('Up to date')).toBeTruthy()
-    expect(await screen.findByText('100 ADA')).toBeTruthy()
+    // The amount is split into a value and a unit for typography, so match
+    // the element's full text rather than its direct text nodes.
+    expect(
+      await screen.findByText(
+        (_content, element) =>
+          element?.classList.contains('amount') === true &&
+          element.textContent?.trim() === '100 ADA',
+      ),
+    ).toBeTruthy()
   })
 
   it('reads the rent history of every lease', async () => {

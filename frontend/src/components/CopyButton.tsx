@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { CheckIcon, CopyIcon } from './icons.tsx'
+import { useClipboard } from '../lib/useClipboard.ts'
 
 /**
  * Copy a value to the clipboard, and say whether it worked.
@@ -14,21 +15,17 @@ export default function CopyButton({
   text: string
   label?: string
 }) {
-  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setStatus('copied')
-    } catch {
-      setStatus('failed')
-    }
-  }
+  const { status, copy } = useClipboard()
 
   return (
     <span className="copy-button">
-      <button type="button" className="btn btn--secondary" onClick={copy}>
-        {label}
+      <button
+        type="button"
+        className="btn btn--secondary"
+        onClick={() => void copy(text)}
+      >
+        {status === 'copied' ? <CheckIcon /> : <CopyIcon />}
+        <span>{label}</span>
       </button>
       <span className="copy-button__status" role="status" aria-live="polite">
         {status === 'copied' ? 'Copied to the clipboard.' : null}
