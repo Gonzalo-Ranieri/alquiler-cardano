@@ -127,10 +127,12 @@ under one deployment shares a single script address, and the escrow datum
 carries no per-lease identity token. `readEscrowState()` therefore returns the
 first UTxO at that address that carries an inline datum.
 
-The payment protocol does not have this problem: `payment_schedule` mints a
-one-shot thread token per schedule and the spending validator requires the
-state UTxO to carry exactly one, so `readState()` can tell two schedules apart
-and throws if it ever finds more than one.
+The payment protocol does not have this problem. Its minting policy is
+parameterised with the seed UTxO, so **each schedule gets its own script
+address**, and within that address a one-shot thread token identifies the state
+UTxO: `readState()` filters by that token and throws if two UTxOs ever carry it,
+which is the double-satisfaction guard rather than a way to tell two schedules
+apart.
 
 This is masked today because the demo deployment holds a single lease. It stops
 being theoretical the moment two leases exist under the same arbiter: the

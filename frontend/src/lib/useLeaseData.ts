@@ -31,12 +31,12 @@ export type LeaseData = {
 }
 
 export function useLeaseData(
-  connection: ChainConnection | undefined,
+  connect: () => Promise<{ connection?: ChainConnection; error?: string }>,
   wallet: TxWallet | undefined,
   walletAddress: string | undefined,
-  configError: string | undefined,
 ): AsyncState<LeaseData> {
   return useAsync(async () => {
+    const { connection, error: configError } = await connect()
     if (connection === undefined) {
       throw new Error(
         configError ?? 'The frontend is not configured to reach the chain',
@@ -66,5 +66,5 @@ export function useLeaseData(
     }
 
     return { escrow, scripts, payment, paymentError }
-  }, [connection, walletAddress, configError])
+  }, [connect, walletAddress])
 }

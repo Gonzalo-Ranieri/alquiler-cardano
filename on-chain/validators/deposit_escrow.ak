@@ -455,9 +455,15 @@ test fail_release_to_landlord_when_already_released() fail {
   deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
-// --- rejection: ResolveDispute is a placeholder until the quorum lands ---
+// --- rejection: resolving needs a contested escrow, a quorum and a payout.
+//
+// This is the weakest of the resolve rejections and it is kept only as a
+// smoke alarm: an empty transaction satisfies none of the three conditions at
+// once, so it would still pass if `validate_resolve` were deleted outright.
+// The conditions are each isolated in the `fail_resolve_dispute_*` tests
+// below, which is where the real coverage is.
 
-test fail_resolve_dispute_is_rejected() fail {
+test fail_resolve_dispute_without_quorum_or_payout() fail {
   let datum = test_datum()
   deposit_escrow.spend(arbiter_vkh, 
     Some(datum),

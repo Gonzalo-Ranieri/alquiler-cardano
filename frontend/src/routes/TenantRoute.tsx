@@ -26,7 +26,7 @@ import {
   ShieldIcon,
   ReceiptIcon,
 } from '../components/icons.tsx'
-import { tryCreateChainConnection } from '../lib/chain.ts'
+import { isLocalDevnet, tryCreateChainConnection } from '../lib/chain.ts'
 import { createPaymentContract } from '../lib/contracts.ts'
 import { CREATE_TX_HASHES, DEPLOYMENT } from '../lib/deployment.ts'
 import { describeTxError } from '../lib/errors.ts'
@@ -72,15 +72,13 @@ const ESCROW_TONES: Record<EscrowStateView['state'], BadgeTone> = {
 
 export default function TenantRoute() {
   const { connected, wallet, address } = useWallet()
-  const [connection] = useState(() => tryCreateChainConnection())
-  const connectedWallet = connected
+    const connectedWallet = connected
     ? (wallet as TxWallet | undefined)
     : undefined
   const lease = useLeaseData(
-    connection.connection,
+    tryCreateChainConnection,
     connectedWallet,
     address,
-    connection.error,
   )
   const [pay, setPay] = useState<{
     phase: PayPhase
@@ -108,7 +106,6 @@ export default function TenantRoute() {
 
   const payInstallment = useCallback(async () => {
     if (
-      connection.connection === undefined ||
       connectedWallet === undefined ||
       payment === undefined ||
       scripts === undefined
@@ -117,10 +114,11 @@ export default function TenantRoute() {
     }
     setPay({ phase: 'building' })
     try {
-      const contract = createPaymentContract(
-        connection.connection,
-        connectedWallet,
-      )
+      const { connection } = await tryCreateChainConnection()
+      if (connection === undefined) {
+        throw new Error('The frontend is not configured to reach the chain')
+      }
+      const contract = createPaymentContract(connection, connectedWallet)
       const built = await contract.registerPayment(payment.utxo, scripts)
       setPay({ phase: 'signing' })
       await built.sign()
@@ -132,7 +130,7 @@ export default function TenantRoute() {
       setPay({ phase: 'error', error: describeTxError(error) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connection.connection, connectedWallet, payment, scripts])
+  }, [connectedWallet, payment, scripts])
 
   const roleTone =
     !connected
@@ -508,17 +506,25 @@ export default function TenantRoute() {
                   </dl>
 
                   <div className="tx-line">
-                    <a
-                      className="tx-link"
-                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${CREATE_TX_HASHES.escrow}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="View the transaction that opened this escrow in Cardanoscan"
-                    >
-                      View opening transaction{' '}
-                      {CREATE_TX_HASHES.escrow.slice(0, 12)}…
-                      <ExternalIcon size={14} />
-                    </a>
+                    {isLocalDevnet() ? (
+                      // A local devnet's transactions are not on any explorer.
+                      <span className="tx-link">
+                        Opening transaction{' '}
+                        {CREATE_TX_HASHES.escrow.slice(0, 12)}…
+                      </span>
+                    ) : (
+                      <a
+                        className="tx-link"
+                        href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${CREATE_TX_HASHES.escrow}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="View the transaction that opened this escrow in Cardanoscan"
+                      >
+                        View opening transaction{' '}
+                        {CREATE_TX_HASHES.escrow.slice(0, 12)}…
+                        <ExternalIcon size={14} />
+                      </a>
+                    )}
                     <InfoHint term="transaction" />
                   </div>
                 </>

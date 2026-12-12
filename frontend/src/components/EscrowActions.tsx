@@ -60,12 +60,12 @@ const ACTION_LABELS: Record<EscrowAction, string> = {
 
 export default function EscrowActions({
   escrow,
-  connection,
+  connect,
   wallet,
   address,
 }: {
   escrow: EscrowStateView
-  connection: ChainConnection | undefined
+  connect: () => Promise<{ connection?: ChainConnection; error?: string }>
   wallet: TxWallet | undefined
   address: string | undefined
 }) {
@@ -78,12 +78,16 @@ export default function EscrowActions({
   const isLandlord = isSamePaymentKey(address, escrow.landlord)
   const isTenant = isSamePaymentKey(address, escrow.tenant)
   const isParty = isLandlord || isTenant
-  const canBuild = connection !== undefined && wallet !== undefined && isParty
+  const canBuild = wallet !== undefined && isParty
 
   async function build(action: EscrowAction) {
-    if (connection === undefined || wallet === undefined) return
+    if (wallet === undefined) return
     setState({ status: 'building' })
     try {
+      const { connection } = await connect()
+      if (connection === undefined) {
+        throw new Error('The frontend is not configured to reach the chain')
+      }
       const contract = createEscrowContract(connection, wallet)
       const utxo = escrow.utxo
       let built: BuiltTx

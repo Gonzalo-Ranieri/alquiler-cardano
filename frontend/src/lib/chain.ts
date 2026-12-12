@@ -1,6 +1,7 @@
 import {
   BlockfrostProvider,
   YaciProvider,
+  customNetwork,
   type IFetcher,
   type ISubmitter,
   type NetworkInput,
@@ -70,6 +71,16 @@ export function createProvider(
   return provider
 }
 
+/**
+ * Whether the console is reading a local devnet rather than a public network.
+ *
+ * A devnet's transactions do not exist on an explorer, so a link to one would
+ * be a 404 dressed as evidence.
+ */
+export function isLocalDevnet(): boolean {
+  return (import.meta.env.VITE_INDEXER_URL ?? '').trim() !== ''
+}
+
 /** The connection settings this browser was built with. */
 export function readChainConfig(): {
   network: CardanoNetwork
@@ -98,9 +109,69 @@ export function readChainConfig(): {
 }
 
 /** The connection to the chain, or a configuration error. */
-export function createChainConnection(): ChainConnection {
+export async function createChainConnection(): Promise<ChainConnection> {
   const { network, apiKey, indexerUrl } = readChainConfig()
-  return { provider: createProvider(network, apiKey, indexerUrl), network }
+  const provider = createProvider(network, apiKey, indexerUrl)
+  return {
+    provider,
+    network: await resolveNetworkInput(network, indexerUrl, provider),
+  }
+}
+
+/**
+ * The `network` a transaction builder must use.
+ *
+ * Preprod, preview and mainnet have fixed slot clocks, so the name is enough.
+ * A local devnet restarts with a new genesis: its slot 0 is *today*, not
+ * 2022, so a builder told "preprod" would convert a POSIX validity bound into
+ * a slot about four and a half years in the devnet's future, and the node
+ * would reject every transaction that carries one. The slot length and the
+ * start time therefore come from the devnet itself, exactly as
+ * `off-chain/src/node.ts`'s `resolveNetwork` does on the Node side.
+ */
+async function resolveNetworkInput(
+  network: CardanoNetwork,
+  indexerUrl: string,
+  provider: ChainProvider,
+): Promise<NetworkInput> {
+  if (indexerUrl === '') return network
+
+  let slotLengthMs = 1000
+  let epochLength = 432000
+  let magic: number | undefined
+  try {
+    const genesis = await (provider as unknown as {
+      get: (path: string) => Promise<Record<string, unknown>>
+    }).get('genesis')
+    if (Number(genesis?.slot_length) > 0) {
+      slotLengthMs = Number(genesis.slot_length) * 1000
+    }
+    if (Number(genesis?.epoch_length) > 0) {
+      epochLength = Number(genesis.epoch_length)
+    }
+    if (Number.isSafeInteger(genesis?.network_magic)) {
+      magic = Number(genesis.network_magic)
+    }
+  } catch {
+    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
+  }
+  const block = await (provider as unknown as {
+    get: (path: string) => Promise<Record<string, unknown>>
+  }).get('blocks/latest')
+  const slot = Number(block?.slot)
+  const time = Number(block?.time)
+  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
+    throw new ChainConfigError(
+      'The devnet returned no latest block, so its slot timing cannot be derived.',
+    )
+  }
+  return customNetwork({
+    name: 'devnet',
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
+    epochLength,
+  })
 }
 
 /**
@@ -109,12 +180,12 @@ export function createChainConnection(): ChainConnection {
  * The frontend is expected to run without an API key — it then shows the
  * leases it cannot read instead of crashing.
  */
-export function tryCreateChainConnection(): {
+export async function tryCreateChainConnection(): Promise<{
   connection?: ChainConnection
   error?: string
-} {
+}> {
   try {
-    return { connection: createChainConnection() }
+    return { connection: await createChainConnection() }
   } catch (error) {
     return { error: errorMessage(error) }
   }
