@@ -46,3 +46,28 @@ export const DEPLOYMENT = {
       'addr_test1qqwfjptxdauswmn557yhwrp97j4nvf9nhthg28dkdvae0d4kwvhtrepaenh9ny6582mvs97uuzqrwkfjjndrk9ygvars6hj5s3',
   },
 } as const
+
+/**
+ * The transaction hashes the console should read from, overridable for a
+ * local devnet.
+ *
+ * The script hashes and addresses above are not overridable on purpose: a
+ * frontend that derives a different script address than the chain runs would
+ * lock funds where nobody can spend them. The transaction hashes are a
+ * different kind of value — they are *where to look*, not *what to build* — so
+ * pointing them at a local devnet is safe, and it is what makes the console
+ * usable against the chain the project's own tests run on.
+ *
+ * The escrow address is a function of the blueprint and the arbiter key hash,
+ * so seeding a local devnet with `1c990566…` puts the deposit at the address
+ * above with no override at all. The schedule's policy id is derived from a
+ * seed UTxO, so a locally created schedule does need its hash supplied here.
+ */
+export const CREATE_TX_HASHES = {
+  escrow:
+    (import.meta.env.VITE_ESCROW_CREATE_TX_HASH ?? '').trim() ||
+    DEPLOYMENT.escrow.createTxHash,
+  payment:
+    (import.meta.env.VITE_PAYMENT_CREATE_TX_HASH ?? '').trim() ||
+    DEPLOYMENT.payment.createTxHash,
+} as const

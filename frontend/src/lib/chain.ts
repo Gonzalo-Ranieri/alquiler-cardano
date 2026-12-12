@@ -1,5 +1,6 @@
 import {
   BlockfrostProvider,
+  YaciProvider,
   type IFetcher,
   type ISubmitter,
   type NetworkInput,
@@ -41,16 +42,24 @@ export function demeterBaseUrl(network: CardanoNetwork): string {
 /**
  * Build the chain provider.
  *
- * Mesh's `BlockfrostProvider` only sets an auth header in its project-id
- * mode, where it assumes Blockfrost's own `project_id` header. Demeter
- * authenticates every request with `dmtr-api-key` instead, so the header is
- * set by hand — the same workaround `off-chain/src/node.ts` uses, for the same
- * reason.
+ * A local devnet wins over Demeter, exactly as it does on the Node side: if
+ * `VITE_INDEXER_URL` is set, the app reads and submits against that
+ * Blockfrost-compatible endpoint (Yaci DevKit serves one at
+ * `http://localhost:8080/api/v1/`) and no key is involved. Otherwise it talks
+ * to Demeter, which authenticates every request with `dmtr-api-key`.
+ *
+ * Mesh's `BlockfrostProvider` only sets an auth header in its project-id mode,
+ * where it assumes Blockfrost's own `project_id` header, so for Demeter the
+ * header is set by hand — the same workaround `off-chain/src/node.ts` uses.
  */
 export function createProvider(
   network: CardanoNetwork,
   apiKey: string,
+  indexerUrl: string,
 ): ChainProvider {
+  if (indexerUrl !== '') {
+    return new YaciProvider(indexerUrl) as unknown as ChainProvider
+  }
   const provider = new BlockfrostProvider(demeterBaseUrl(network))
   const withHeader = provider as unknown as {
     _axiosInstance: {
@@ -65,6 +74,7 @@ export function createProvider(
 export function readChainConfig(): {
   network: CardanoNetwork
   apiKey: string
+  indexerUrl: string
 } {
   const raw = (import.meta.env.VITE_CARDANO_NETWORK ?? '').trim()
   const network = (raw === '' ? DEPLOYMENT.network : raw) as CardanoNetwork
@@ -73,21 +83,24 @@ export function readChainConfig(): {
       `Unknown Cardano network "${network}". Use one of ${NETWORKS.join(', ')}.`,
     )
   }
+  const indexerUrl = (import.meta.env.VITE_INDEXER_URL ?? '').trim()
   const apiKey = (import.meta.env.VITE_DEMETER_API_KEY ?? '').trim()
-  if (apiKey === '') {
+  // A local devnet needs no key; anything else does.
+  if (indexerUrl === '' && apiKey === '') {
     throw new ChainConfigError(
-      'VITE_DEMETER_API_KEY is not set. Copy frontend/.env.example to ' +
-        'frontend/.env.local and fill in the Demeter API key — the frontend ' +
+      'No chain connection is configured. Set VITE_INDEXER_URL to a local ' +
+        'devnet (e.g. http://localhost:8080/api/v1/), or copy frontend/.env.example ' +
+        'to frontend/.env.local and fill in the Demeter API key — the frontend ' +
         'reads the chain straight from the browser.',
     )
   }
-  return { network, apiKey }
+  return { network, apiKey, indexerUrl }
 }
 
 /** The connection to the chain, or a configuration error. */
 export function createChainConnection(): ChainConnection {
-  const { network, apiKey } = readChainConfig()
-  return { provider: createProvider(network, apiKey), network }
+  const { network, apiKey, indexerUrl } = readChainConfig()
+  return { provider: createProvider(network, apiKey, indexerUrl), network }
 }
 
 /**
