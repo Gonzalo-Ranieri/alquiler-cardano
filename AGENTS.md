@@ -143,6 +143,40 @@ concrete steps for the next lane, is
 - The Plutus data codec lives in its own module, `off-chain/src/plutus-data.ts`,
   shared by the escrow and the payment protocol. **One codec, not two.**
 
+### The frontend (Phase 4)
+
+`frontend/` is a Vite + React app that imports the off-chain package as a local
+`file:` dependency. Two facts that cost an afternoon if you miss them:
+
+- **The off-chain package has to be built before the frontend resolves it.**
+  `just build` does it in order; the root `Justfile` makes both frontend targets
+  depend on `build-off-chain`.
+- **Node built-ins need polyfills.** The MeshJS dependency tree (`bip39 →
+  pbkdf2 → readable-stream`, via `@utxos/sdk`) reads `global`, `process` and
+  `Buffer`. Without `vite-plugin-node-polyfills` the page renders blank and the
+  console shows `Class extends value undefined`. It is configured; do not remove
+  it.
+
+`just test` runs the frontend suite too (Vitest). The app reads
+`frontend/.env.local` (`VITE_`-prefixed), **never** the root `.env`.
+
+The write flow for any escrow action is **build & export**, not a one-click
+button: the action needs two signatures and the quorum counts required signers.
+Read `spec/dispute.md`, section *The write flow in the frontend*.
+
+### The devnet gate
+
+`just test` starts an ephemeral Yaci devnet. Two things it learned to do, both
+because they made the gate red for reasons that had nothing to do with the code:
+
+- the teardown waits for the devnet's ports (8080, 8090, 10000) to be released,
+  because a JVM that outlives the process tree leaves the next run talking to a
+  half-dead devnet that answers on the indexer and refuses on the submit API;
+- the integration suites fund wallets through `fundAddress`
+  (`off-chain/src/test-support/funding.ts`), which retries the faucet and falls
+  back to the devnet's genesis account. Yaci's admin faucet answers HTTP 500
+  "Topup failed" whenever a top-up arrives before the previous one confirms.
+
 ### The three things to accept
 
 1. **The quorum counts declared signers, not signers.** A transaction can carry
@@ -163,6 +197,18 @@ concrete steps for the next lane, is
   oversight: the whole deposit goes to one side. A split pays both parties, so
   both would have to sign, and the arbiter could no longer force an outcome.
   Revisit it only if the demo needs a damages breakdown.
+
+### Phase 4 status — for whoever picks this up
+
+- **The screens are done** (`/tenant`, `/landlord`, `/`): pay from the browser,
+  append-only receipt history, deposit state, lease index, and the escrow
+  actions as build & export.
+- **Preprod is partially done.** `createDeposit` (B1) and `createSchedule`
+  (B2, mint) are on chain. The `registerPayment` (B2, spend) and the
+  `startDispute` → `resolveDispute` pair (B3) are **not**, and the block is one
+  mnemonic, not a decision: see `docs/gonza-read.md` §3.
+- **`master` has not been promoted.** It is still the initial scaffold, and it
+  is the commit the judges read.
 
 ### Already decided — do not re-open
 
