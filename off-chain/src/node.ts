@@ -19,9 +19,16 @@ import { GiftCardContract } from "./contract.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+// Demeter's Blockfrost-compatible API. The key is NOT part of the hostname —
+// Demeter authenticates every request via a `dmtr-api-key` header (see
+// createProvider below); embedding it in a subdomain, as this used to do, is
+// a stale `demeter.run`-era scheme that no longer matches Demeter's actual
+// ports (now served from `dmtr.host`, e.g.
+// `cardano-preprod.blockfrost-m1.dmtr.host`) and was silently sending every
+// request unauthenticated (MeshJS's BlockfrostProvider sets no auth header
+// at all when constructed with a bare URL instead of a project id).
+const demeterUrl = (network: Network) =>
+  `https://cardano-${network}.blockfrost-m1.dmtr.host/api/v0`;
 
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
@@ -36,7 +43,7 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+  | { kind: "blockfrost"; url: string; apiKey: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -85,7 +92,8 @@ export function loadEnv(
     if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+      url: demeterUrl(network in NETWORK_IDS ? network : "preview"),
+      apiKey,
     };
   }
 
@@ -112,8 +120,19 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  // A URL (not a project id) selects Mesh's custom-endpoint mode — but in
+  // that mode BlockfrostProvider sets no auth header at all (its project-id
+  // mode is the only branch that does, and it assumes Blockfrost's own
+  // `project_id` header, which Demeter doesn't use). So the `dmtr-api-key`
+  // header has to be set by hand, directly on the provider's underlying
+  // axios instance (`_axiosInstance` — not part of the provider's public
+  // API, but there is no supported way to pass a custom header to the
+  // constructor's URL-based mode).
+  const provider = new BlockfrostProvider(config.url);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (provider as any)._axiosInstance.defaults.headers.common["dmtr-api-key"] =
+    config.apiKey;
+  return provider;
 }
 
 /**
