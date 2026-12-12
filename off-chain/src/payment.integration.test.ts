@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork } from "./node.js";
 import { PaymentContract } from "./payment.js";
+import { fundAddress } from "./test-support/funding.js";
 
 // C2.3 end-to-end coverage: create → register payment → check arrears on a
 // real local devnet (Yaci DevKit). Gated so `just test` stays green without a
@@ -93,8 +94,8 @@ function freshWallet(provider: YaciProvider): MeshWallet {
       const landlord = await landlordWallet.getChangeAddress();
 
       // Two UTxOs: one seed, one collateral.
-      await provider.addressTopup(tenant, "10");
-      await provider.addressTopup(tenant, "10000");
+      await fundAddress(provider, tenant, "10");
+      await fundAddress(provider, tenant, "200");
       await poll(
         () => provider.fetchAddressUTxOs(tenant),
         (utxos) => utxos.length >= 2,

@@ -1,0 +1,195 @@
+/* InfoHint — the glossary bubble, and the few layout helpers the clarity
+ * pass added to the consoles.
+ *
+ * Kept out of index.css on purpose: the shell stylesheet is shared with the
+ * typography lane, and a tooltip should never be the reason two branches
+ * conflict. Everything here reads the tokens index.css already defines.
+ */
+
+.hint {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-inline-start: 2px;
+  font-family: var(--font-sans);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1;
+  text-transform: none;
+}
+
+.hint__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  cursor: help;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.hint__trigger:hover {
+  border-color: var(--color-border-subtle);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-foreground);
+}
+
+.hint__trigger[aria-expanded='true'] {
+  border-color: rgba(139, 92, 246, 0.38);
+  background: rgba(139, 92, 246, 0.14);
+  color: var(--color-primary-soft);
+}
+
+/* The bubble is portalled to <body>: fixed positioning plus JS clamping.
+ * Never draw it inside the card — the rent card clips its overflow. */
+.hint__bubble {
+  position: fixed;
+  z-index: 80;
+  width: max-content;
+  max-width: min(18rem, calc(100vw - 2rem));
+  padding: 10px 12px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  border-radius: var(--radius-sm);
+  background: var(--color-card-raised);
+  box-shadow:
+    0 18px 44px -20px rgba(3, 2, 12, 0.95),
+    0 0 0 1px rgba(3, 2, 12, 0.35);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  text-align: start;
+  text-transform: none;
+  white-space: normal;
+  animation: hint-in var(--dur-fast) var(--ease-out);
+}
+
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* A heading and its hint, kept on one line. */
+.title-with-hint {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* A status badge and its hint, kept on one line. */
+.badge-with-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The escaped hash link and its "what is this?" trigger. */
+.tx-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: var(--space-1);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.tx-line .tx-link {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The four steps of a two-signature settlement, beside the buttons. */
+.how-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: how-step;
+}
+
+.how-steps li {
+  position: relative;
+  min-height: 54px;
+  padding: 8px 10px 8px 30px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--color-muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.how-steps li::before {
+  position: absolute;
+  top: 9px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(139, 92, 246, 0.18);
+  color: var(--color-primary-soft);
+  content: counter(how-step);
+  counter-increment: how-step;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+}
+
+.how-steps strong {
+  color: var(--color-foreground);
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .how-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  /* The deposit header carries a long title and a state badge with its own
+   * hint. Stacking them keeps "Security deposit" on one line at 375px. */
+  .card--deposit .card__head,
+  .lease-card__head {
+    flex-wrap: wrap;
+  }
+
+  .card--deposit .card__head .badge-with-hint,
+  .lease-card__head .badge-with-hint {
+    margin-inline-start: 54px;
+  }
+
+  /* The deposit controls title is a sentence, and the signature chip is wide:
+   * side by side they leave the title four lines tall at 375px. */
+  .escrow-actions .section-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .how-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

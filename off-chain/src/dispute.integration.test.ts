@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "./contract.js";
 import { DepositEscrowContract } from "./escrow.js";
 import { resolveNetwork } from "./node.js";
+import { fundAddress } from "./test-support/funding.js";
 
 // End-to-end integration test for ticket B3 (the two-of-three dispute):
 // creates a deposit, opens a dispute over it, resolves it with two of the
@@ -114,8 +115,8 @@ const DEPOSIT = 50_000_000n;
     const arbiterAddress = await arbiterWallet.getChangeAddress();
     const arbiterKeyHash = deserializeAddress(arbiterAddress).pubKeyHash;
 
-    await provider.addressTopup(tenantAddress, "10"); // collateral
-    await provider.addressTopup(tenantAddress, "10000"); // funds
+    await fundAddress(provider, tenantAddress, "10"); // collateral
+    await fundAddress(provider, tenantAddress, "200"); // funds (the deposit locks 50)
     await poll(
       () => provider.fetchAddressUTxOs(tenantAddress),
       (utxos) => utxos.length >= 2,

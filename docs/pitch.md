@@ -322,21 +322,22 @@ between the on-chain and off-chain sides.
 
 | Check | Result | How |
 |---|---|---|
-| Aiken unit checks | **75 checks, 0 errors, 0 warnings** | `just test-on-chain` — 21 `deposit_escrow`, 13 `escrow` types, 36 `payment`, 5 `giftcard` |
-| Off-chain tests | **17 tests across 6 files** (13 unit + 4 devnet integration) | `just test-off-chain` / devnet suite |
+| Aiken unit checks | **109 checks, 0 errors, 0 warnings** | `just test-on-chain` — 51 `deposit_escrow`, 40 `payment`, 13 `escrow` types, 5 `giftcard` |
+| Off-chain tests | **51 tests across 9 files** (unit + devnet integration) | `just test-off-chain` / devnet suite |
+| Frontend tests | **1 suite** (Vitest) | `just test-frontend` |
 | Blueprint | **10 compiled validators** (5 scripts × main + fallback branch) | `blueprint/plutus.json`, CIP-57 |
-| Devnet round-trip | create schedule → register payment → flag arrears | Yaci DevKit, live chain |
-| Preprod deployment | **Pending** — script addresses, policy IDs and tx hashes to be published in the README with the final submission commit | see §9 |
+| Devnet round-trip | create schedule → register payment → flag arrears; and deposit → dispute → 2-of-3 resolution | Yaci DevKit, live chain |
+| Preprod deployment | **Partial** — `createDeposit` (B1) and `createSchedule` (B2 mint) are on preprod; the script addresses, policy IDs and those tx hashes are in the README. The B2 spend and the B3 dispute transactions are still to be submitted | see §9 |
 
-**Note on the 3-versus-2 honesty point.** The third validator of the MVP — the
-2-of-3 dispute multisig — is **designed and specified but not yet merged at
-the time this document was written**: `StartDispute` is an explicitly rejected
-placeholder in both `deposit_escrow` and `payment`, so a dispute today fails
-closed rather than resolving wrongly. The multisig is the last ticket on the
-roadmap (it is the one that unlocks the three-validator end-to-end demo and
-the preprod deployment). This narrative describes the product as specified;
-the "what is shipped" status is stated separately in §9 rather than glossed
-over.
+**Note on the 3-versus-2 honesty point.** This note was written when the third
+validator — the 2-of-3 dispute multisig — was specified but not yet merged. It
+has since landed: `StartDispute` moves an escrow from `Active` to `InDispute`
+without moving any funds, and `ResolveDispute` pays the whole deposit to one
+party once **two of three** parties (landlord, tenant, arbiter) have signed.
+The arbiter is a deployment constant of the validator rather than a field of
+the datum, so whoever creates the escrow cannot pick the third party of their
+own dispute. A dispute no longer fails closed — it resolves by quorum, and
+"the recipient must be one of the two who signed" is what keeps it honest.
 
 ---
 
@@ -368,7 +369,7 @@ cost model).
 | 1 | **Title / one line** | 0:00–1:00 | "RentChain — rental escrow and periodic payments on Cardano." Team name, repo link. | The name and the category: payments & escrow applied to a real-world asset (RWA). |
 | 2 | **The problem** | 1:00–4:00 | The three flows of money and what breaks in each. Side-by-side: today's flow (agency holds the deposit, WhatsApp holds the history) vs. the same flow through a script. | The deposit is *someone else's money in someone's hands*; the history is *an opinion, not a fact*. Land on the missing artefact: a verifiable payment history. |
 | 3 | **The solution** | 4:00–8:00 | Live demo of the three validators in sequence: create schedule → lock deposit → register payment → read state → flag arrears. Use the diagram from §6. | Show the **immutable receipt** and the **append-only history** on screen. The money moves by rule, not by trust. |
-| 4 | **The architecture** | 8:00–10:30 | Aiken on-chain / MeshJS off-chain / Yaci devnet; the CIP-57 blueprint and `.env` as the *only* two couplings; 75 Aiken checks + 17 off-chain tests, `just build && just test` green. | The interface contract: components never import each other, they meet at the blueprint and at `.env`. Composable, standalone, replaceable. |
+| 4 | **The architecture** | 8:00–10:30 | Aiken on-chain / MeshJS off-chain / Yaci devnet; the CIP-57 blueprint and `.env` as the *only* two couplings; 109 Aiken checks + 51 off-chain tests, `just build && just test` green. | The interface contract: components never import each other, they meet at the blueprint and at `.env`. Composable, standalone, replaceable. |
 | 5 | **Business model** | 10:30–14:00 | Who pays (the landlord) and why: 1–2% of rent vs. the 4.15% CABA legal cap and 3–10% administration; the unit economics table from §3; the USD 0.03 cost per collection; the bottom-up table, flagged as illustration. | "We are 2.6× cheaper than the agency **and** we produce the receipt the agency cannot." Say plainly that there are no users yet and the price band is unvalidated. |
 | 6 | **Why now** | 14:00–16:30 | The measured cost argument (0.24 ADA ≈ USD 0.03 = 0.004% of rent); the brief's category gap (7 of 8 starting points are crypto-native, RWA is absent); the fee determinism; the dated regulatory wedge (CABA 4.15%, DNU 70/2023). | The gap is real and it is measured, not asserted. |
 | 7 | **Risks, moat, ask** | 16:30–20:00 | The risk table condensed to the three that matter (no damage oracle → 2-of-3; volatile-asset price risk; legal scope). The moat: the integration surface and the history as a credit/insurance primitive. The ask: preprod deployment + addresses, a frontend on preprod, and a landlord pilot. | Honesty as the closing argument: "we know exactly what this protocol does not do, and that is why you can trust what it does do." |
@@ -386,7 +387,7 @@ cost model).
 
 **Backup, if the live demo fails:** the devnet suite (`just test-integration`)
 performs exactly this round-trip on a throwaway chain. A recorded run of that
-suite is a legitimate substitute, and the blueprint plus the 75 Aiken checks
+suite is a legitimate substitute, and the blueprint plus the 109 Aiken checks
 carry the argument if the network is down.
 
 ---
@@ -396,26 +397,34 @@ carry the argument if the network is down.
 Stated plainly, because a technical jury will check.
 
 **Shipped and verified at this commit**
-- `deposit_escrow` validator: deposit lifecycle (create, release, refund) —
-  21 Aiken checks.
+- `deposit_escrow` validator: deposit lifecycle (create, release, refund) and
+  the dispute flow — 51 Aiken checks.
 - `payment_schedule` one-shot mint policy + `payment` spending validator:
   schedule creation, rent collection with immutable receipts, arrears flagging —
-  36 Aiken checks, 11 off-chain unit tests.
+  40 Aiken checks, 11 off-chain unit tests.
+- **B3 — the 2-of-3 dispute multisig.** `StartDispute` moves the escrow from
+  `Active` to `InDispute` **without moving funds**; `ResolveDispute` pays the
+  whole deposit to one party once **two of three** parties (landlord, tenant,
+  arbiter) have signed, and the recipient has to be one of them. The arbiter is
+  a deployment constant of the validator, so whoever creates the escrow cannot
+  pick the third party of their own dispute.
 - Off-chain `PaymentContract` (`createSchedule`, `registerPayment`,
-  `checkArrears`, `readState`) and `DepositEscrowContract` (`createDeposit`).
-- 75 Aiken checks + 17 off-chain tests across 6 files; a live devnet
-  round-trip; a CIP-57 blueprint with 10 compiled validators.
-- Specification in `spec/` (`escrow.md`, `payment.md`, `giftcard.md`) that
-  moves with the code.
+  `checkArrears`, `readState`) and `DepositEscrowContract` (`createDeposit`,
+  `release`, `refund`, `startDispute`, `resolveDispute`).
+- 109 Aiken checks + 51 off-chain tests across 9 files + the frontend suite; a
+  live devnet round-trip; a CIP-57 blueprint with 10 compiled validators.
+- Specification in `spec/` (`escrow.md`, `payment.md`, `dispute.md`,
+  `giftcard.md`) that moves with the code.
+- **Preprod deployment, partially.** The `createDeposit` (B1) and
+  `createSchedule` (B2 mint) transactions are on preprod, and the script
+  addresses, policy IDs and those tx hashes are in the README.
 
 **In flight, not yet in this commit**
-- **B3 — the 2-of-3 dispute multisig.** `StartDispute` is a rejected
-  placeholder in both validators today. This is the last validator and the
-  one that unlocks the three-validator end-to-end demo.
-- **Preprod deployment.** The hackathon requires the validators deployed on
-  **preprod** with the **script addresses and policy IDs listed in the
-  README**; those addresses are **not yet published** and must be added to the
-  README and to §6 of this document before the submission commit.
+- **The two remaining preprod transactions.** The rule is at least one real
+  transaction per validator, and two are still missing: the B2 **spend**
+  (`registerPayment`) and the B3 **dispute** (`startDispute` → `resolveDispute`
+  with two signatures). Both need a provider key and the demo wallets'
+  mnemonics, which are not in the repository.
 - **The frontend.** The rules also require a frontend that runs against
   preprod with one documented command (e.g. `just frontend`) and an
   `.env.example` accepting an externally supplied preprod provider key. Not
@@ -452,6 +461,6 @@ the Business Phase goes.
 | Hackathon brief categories | 8 starting points; "Payments and escrow"; RWA & tokenization absent | Cardano DevX Hackathon brief | 2026-12 |
 | Submission rules | pitch as PDF in the final commit, or uploaded to the repository by 2026-12-15 18:00 UTC; preprod deployment with script addresses and policy IDs in the README | Official Rules, §4 (Entry) | last updated 2026-12-08 |
 
-Internal figures — 75 Aiken checks, 17 off-chain tests across 6 files, 10
+Internal figures — 109 Aiken checks, 51 off-chain tests across 9 files, 10
 compiled validators, worst-case execution units (630,628 memory / 210,702,737
 steps) — were measured in this repository with `just test` and `aiken test`.
