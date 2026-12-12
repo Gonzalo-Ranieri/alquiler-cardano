@@ -28,7 +28,7 @@ import {
 } from '../components/icons.tsx'
 import { tryCreateChainConnection } from '../lib/chain.ts'
 import { createPaymentContract } from '../lib/contracts.ts'
-import { DEPLOYMENT } from '../lib/deployment.ts'
+import { CREATE_TX_HASHES, DEPLOYMENT } from '../lib/deployment.ts'
 import { describeTxError } from '../lib/errors.ts'
 import {
   ESCROW_STATE_HINTS,
@@ -214,7 +214,7 @@ export default function TenantRoute() {
             {payment === undefined ? (
               <EmptyState
                 title="No rent schedule yet"
-                hint={`The deployment's schedule transaction (${DEPLOYMENT.payment.createTxHash.slice(0, 12)}…) has not produced a schedule on this network.`}
+                hint={`The deployment's schedule transaction (${CREATE_TX_HASHES.payment.slice(0, 12)}…) has not produced a schedule on this network.`}
               />
             ) : (
               <>
@@ -510,13 +510,13 @@ export default function TenantRoute() {
                   <div className="tx-line">
                     <a
                       className="tx-link"
-                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
+                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${CREATE_TX_HASHES.escrow}`}
                       target="_blank"
                       rel="noreferrer"
                       aria-label="View the transaction that opened this escrow in Cardanoscan"
                     >
                       View opening transaction{' '}
-                      {DEPLOYMENT.escrow.createTxHash.slice(0, 12)}…
+                      {CREATE_TX_HASHES.escrow.slice(0, 12)}…
                       <ExternalIcon size={14} />
                     </a>
                     <InfoHint term="transaction" />
