@@ -27,3 +27,11 @@ Thumbs.db
 # Yaci CLI local run artifacts (created by `yaci-devkit` runs)
 logs/
 yaci-cli.history
+devnet/.yaci-devnet.log
+
+# Notas internas del equipo (no forman parte del entregable)
+PROYECTO.md
+
+# Build artifacts (regenerate with `just build`)
+blueprint/plutus.json
+on-chain/plutus.json

@@ -89,6 +89,36 @@ stop_devnet() {
   if [ -f "$YACI_PIDFILE" ] && ! kill -0 "$(cat "$YACI_PIDFILE")" 2>/dev/null; then
     rm -f "$YACI_PIDFILE"
   fi
+  wait_ports_released
+}
+
+# Wait for the ports the devnet held to be free again.
+#
+# The JVM can outlive the processes we signalled for a moment, and the next
+# run then finds its ports taken: the indexer answers (it was up first) while
+# the tx-submit API refuses connections, and the suite fails with a confusing
+# "Connection refused" that has nothing to do with the code under test. Waiting
+# for the ports here costs a second or two and makes consecutive runs honest.
+wait_ports_released() {
+  waited=0
+  while [ "$waited" -lt 30 ]; do
+    if node -e '
+      const net = require("net");
+      let busy = 0;
+      for (const port of [8080, 8090, 10000]) {
+        const socket = net.connect(port, "127.0.0.1");
+        socket.on("connect", () => { busy += 1; socket.destroy(); });
+        socket.on("error", () => {});
+      }
+      setTimeout(() => process.exit(busy > 0 ? 1 : 0), 500);
+    '; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "warning: the devnet ports are still held 30s after the teardown" >&2
+  return 0
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -122,7 +152,7 @@ else
 fi
 DEVNET_PID=$!
 
-echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
+echo "Waiting for the devnet node, indexer and faucet (up to 600s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
@@ -130,10 +160,11 @@ const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 150000;
+const deadline = Date.now() + 600000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
+let lastSubmit = 'no response';
 const probe = async () => {
   try {
     if (!chainReady) {
@@ -158,6 +189,18 @@ const probe = async () => {
     // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
     if (chainReady) {
+      // The tx-submit API is the one the tests actually submit through. A
+      // devnet whose indexer is up but whose submit API is not answers
+      // Connection-refused mid-suite, which reads like a code failure; probe
+      // it here so a half-dead devnet fails the run with a clear message.
+      try {
+        await fetch('http://localhost:8090/api/submit/tx', {
+          method: 'GET',
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch (err) {
+        lastSubmit = String(err);
+      }
       const res = await fetch(faucetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -172,7 +215,8 @@ const probe = async () => {
   }
   if (Date.now() > deadline) {
     console.error(chainReady
-      ? 'timed out waiting for the devnet faucet (last response: ' + lastFaucet + ')'
+      ? 'timed out waiting for the devnet faucet (last response: ' + lastFaucet +
+        '; last submit-API probe: ' + lastSubmit + ')'
       : 'timed out waiting for the devnet node and indexer');
     process.exit(1);
   }

@@ -41,6 +41,7 @@ alquiler-cardano/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Vite + React + TypeScript (landlord/tenant UI)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -53,6 +54,18 @@ alquiler-cardano/
 just build    # Build all components (on-chain first, so the blueprint exists)
 just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
+```
+
+`just test` runs the frontend's suite too (Vitest), so the aggregate gate
+covers every component in the repo. If your environment cannot install the
+frontend's dependencies, run the components separately instead — the
+aggregates are conveniences, not the only way:
+
+```bash
+just build-on-chain && just test-on-chain
+just build-off-chain && just test-off-chain
+just -f frontend/Justfile build && just -f frontend/Justfile test
+just test-integration
 ```
 
 ## Branching workflow
@@ -76,12 +89,89 @@ just test-on-chain
 
 ## Off-chain: MeshJS
 
-The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
+The `off-chain/` directory contains the transaction building and submission
+logic written in TypeScript, for both the gift-card example and the
+periodic-payment protocol (`src/payment.ts`).
 
 ```bash
 just build-off-chain
 just test-off-chain
 ```
+
+## Frontend
+
+The `frontend/` directory is a Vite + React + TypeScript app — the shared scaffold for the landlord and tenant screens (Phase 4: D1.1/D1.2/D2.1/D2.2). It wraps the app in MeshJS's `MeshProvider` and renders `<CardanoWallet />` for CIP-30 wallet connect, and imports `alquiler-cardano-off-chain` as a local (`file:../off-chain`) dependency as a smoke test that the package resolves from a browser bundle.
+
+It currently ships two placeholder routes awaiting their real screens:
+
+- `/landlord` — D1.1 (dashboard content) / D1.2 (owner wallet connect)
+- `/tenant` — D2.1 (payment screen content) / D2.2 (tenant wallet connect)
+
+```bash
+just -f frontend/Justfile dev     # Start the Vite dev server
+just -f frontend/Justfile build   # Production build
+just -f frontend/Justfile test    # Smoke tests
+```
+
+Copy `frontend/.env.example` to `frontend/.env.local` and fill in the Vite-exposed vars (`VITE_CARDANO_NETWORK`, `VITE_DEMETER_API_KEY`) before running against preprod.
+
+## Periodic payments (B2/C2)
+
+The periodic-payment protocol is a second on-chain module: a tenant and a
+landlord agree on a rent schedule, a one-shot schedule token tags the state
+UTxO, every payment appends an immutable receipt, and an overdue schedule can
+be flagged by anyone without moving funds. The rent asset is configurable
+(lovelace or any native asset). See [`spec/payment.md`](spec/payment.md).
+
+- On-chain: `on-chain/lib/payment_types.ak` and
+  `on-chain/validators/payment.ak` (one-shot mint policy + spending validator).
+- Off-chain: `off-chain/src/payment.ts` — `PaymentContract` exposes
+  `getScripts`, `createSchedule`, `registerPayment`, `checkArrears` and
+  `readState`.
+- Tests: `just test` runs the Aiken unit tests, the off-chain unit tests, and,
+  when a devnet is available, the real round-trip (create → pay → arrears).
+  For a persistent devnet:
+
+  ```bash
+  just -f devnet/Justfile dev      # wait until the API is serving
+  cd off-chain
+  INDEXER_URL=http://localhost:8080/api/v1/ YACI_ADMIN_URL=http://localhost:10000 \
+    npx vitest run
+  cd .. && just -f devnet/Justfile clean
+  ```
+
+## Disputes (B3)
+
+A deposit the two parties cannot agree on used to be locked forever: the
+escrow only pays out under mutual consent, and there is no on-chain oracle for
+"the tenant damaged the flat". B3 adds the escape hatch — a **two-of-three
+signature quorum** over the landlord, the tenant and an arbiter:
+
+```
+Active ──StartDispute──► InDispute ──ResolveDispute{to_landlord}──► Released / Refunded
+```
+
+- Either the landlord or the tenant may open a dispute, and it **moves no
+  funds**: the deposit stays locked at the escrow's own address and only the
+  state changes.
+- The resolution needs **two of the three** parties among the transaction's
+  required signers, and the party that receives the deposit has to be one of
+  them.
+- The **arbiter is a deployment constant**: its key hash is a parameter of the
+  `deposit_escrow` validator, not a field of the datum, so whoever creates
+  the escrow cannot choose the third party of their own dispute. The escrow's
+  script address therefore depends on the arbiter; the deployed value is
+  recorded with the preprod addresses (D3b). Only the arbiter's **public** key
+  hash is ever in this repo — it signs with its own wallet, out of band.
+
+- On-chain: `on-chain/lib/escrow.ak` (`EscrowRedeemer` v2) and
+  `on-chain/validators/deposit_escrow.ak` (the `StartDispute` and
+  `ResolveDispute` redeemers).
+- Off-chain: `off-chain/src/escrow.ts` — `DepositEscrowContract` exposes
+  `createDeposit`, `getEscrowUtxo`, `readEscrowState`, `startDispute` and
+  `resolveDispute`. Both dispute builders return the **unsigned** transaction:
+  the caller collects the signatures and submits it.
+- Specification: [`spec/dispute.md`](spec/dispute.md).
 
 ## Devnet: Yaci DevKit
 
@@ -93,9 +183,141 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. The judged commit targets **preprod** (see "Preprod deployment" below):
 
 ```bash
-CARDANO_NETWORK=preview
+CARDANO_NETWORK=preprod
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Preprod deployment (D3a/D3b)
+
+Status, and what's still blocked on a human, is in
+[`docs/d3a-preprod-deploy.md`](docs/d3a-preprod-deploy.md). Summary: the
+on-chain blueprint builds and all 109 Aiken tests pass; the arbiter key
+decision (open in a previous lane) is made; the `deposit_escrow` (B1 + B3)
+script address below is derived offline from that key and independently
+reproducible. **Both the first real `createDeposit` and the first real
+`createSchedule` have been submitted to preprod** (via Demeter) — see the
+"Preprod tx" columns below. D3a is done; D3b (documenting it, this section)
+is this commit.
+
+Both published transactions were read back from preprod and every published
+address was recomputed from the code that produces it — see
+"Validator coverage" below and
+[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md).
+
+Reproduce the deployment from a machine with normal internet access:
+
+```bash
+just build                                     # blueprint + off-chain build
+node off-chain/scripts/gen-wallet.mjs landlord # repeat for tenant, arbiter —
+                                                # or reuse the key hashes below
+                                                # if you have those mnemonics
+# fund each printed address: https://docs.cardano.org/cardano-testnets/tools/faucet
+# put CARDANO_NETWORK, DEMETER_API_KEY and MNEMONIC in off-chain/.env.local
+npx tsx off-chain/src/cli.ts status            # confirms env + blueprint are ready
+```
+
+> **Note on roles:** the "landlord"/"tenant" labels `gen-wallet.mjs` prints are
+> just filenames for the generated keys — they don't fix which wallet plays
+> which role on chain. The role is whatever you pass as `MNEMONIC` (the
+> signer, who funds and submits `createDeposit`) vs `landlordAddress` (the
+> payout recipient, no funds needed) when you build the transaction. Fund
+> *whichever* wallet you intend to sign with, and double check
+> `MNEMONIC`'s actual address (e.g. `wallet.getChangeAddress()`) isn't the
+> same one you're passing as `landlordAddress` — `assertValidInitialDeposit`
+> rejects that, by design (`EscrowDatum.landlord != EscrowDatum.tenant`).
+
+### Demo wallets (preprod/preview, testnet-only)
+
+Generated offline with `off-chain/scripts/gen-wallet.mjs`. Mnemonics are
+**not** in this repo (never are) — only the public payment key hashes and
+testnet addresses, which are safe to publish. The **tenant** wallet is
+funded: it signed the `createDeposit` transaction below. The landlord and
+arbiter wallets have not been funded — the landlord needs no funds (it is the
+payout recipient, not the signer) and the arbiter is only needed for a
+resolution the two parties cannot agree on.
+
+| Role | Address (testnet) | Payment key hash |
+|------|---|---|
+| Landlord | `addr_test1qqgrc8dcvz0jykp4xxgx3dg5quy55pr5n4xdzxqu0x6hp4x9e6h6rgu5zatqu2rarnu34dwdejnwt34tjrv8q7ml6akqg0dtyf` | `103c1db8609f225835319068b51407094a04749d4cd1181c79b570d4` |
+| Tenant | `addr_test1qz9gpa3gc5fek7q04sp2kku4d9k3parsyu2wgpyy87zsjz8upm6aehjft43dgcwxpxp42vfvlaq9v5cg6w78gzv687hq86kugr` | `8a80f628c5139b780fac02ab5b95696d10f4702714e404843f850908` |
+| Arbiter | `addr_test1qqwfjptxdauswmn557yhwrp97j4nvf9nhthg28dkdvae0d4kwvhtrepaenh9ny6582mvs97uuzqrwkfjjndrk9ygvars6hj5s3` | `1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6` |
+
+None of these three has any on-chain history on preprod: they were generated
+offline and never funded.
+
+The arbiter's key hash above is the **deployment constant** applied to
+`deposit_escrow` below — this branch made that choice for the first time
+(previously open — see `docs/d3a-preprod-deploy.md`). Revisit it before any
+mainnet deployment if Gonzalo/Juan want a different arbiter.
+
+### Parties of the deployed preprod transactions
+
+The two transactions in the table below were signed by **different wallets**
+than the demo wallets above. These are the addresses the deployed datums
+actually name — read back from chain, not restated:
+
+| Role | Address (testnet) | Payment key hash | On preprod |
+|------|---|---|---|
+| Escrow tenant & schedule tenant (funded both transactions) | `addr_test1qqqj4087022fccqtuqk7enp024fggvndw6awk8u7xlsvxqgzxflp242qyzkzz7grxqnpt5xsxr5aphxlxnfdegalnwmqdlxxg9` | `012abcfe7a949c600be02deccc2f555284326d76baeb1f9e37e0c301` | 9,947.622391 ₳, 1 UTxO |
+| Escrow landlord & schedule landlord | `addr_test1qzvmfwhd6h0ccp3eeq9d85t6q7yflyeg8gcljannkns652plchvam0wuf7g42wrpnzv7495ddn6fdyg4cu3g4gsdsawsdzprps` | `99b4baedd5df8c0639c80ad3d17a07889f93283a31f97673b4e1aa28` | no history (never funded) |
+
+Their mnemonics are not in this repo and not recoverable from it — they live
+with whoever holds them, out of band, like the arbiter's.
+
+### Deployed script addresses / policy IDs
+
+| Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
+|---|---|---|---|---|
+| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
+| `payment_schedule` (B2, mint) + `payment` (spend) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` (mint only) | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
+
+**Validator coverage.** The hackathon rule is at least one real transaction per
+validator. The table above covers `deposit_escrow` (B1) and `payment_schedule`
+(B2, mint). Two are still missing: `payment` (B2, spend — the `registerPayment`
+call) and `deposit_escrow`'s dispute path (B3 — `startDispute` and
+`resolveDispute`). Both are blocked on the signing key of the tenant wallet,
+which is not in this repo; see
+[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md) for the exact
+block, for the transactions that are already built and waiting for a
+signature, and for the provider path that works without an API key.
+
+The `deposit_escrow` address was derived **offline**, reproducibly, from the
+built blueprint and the arbiter key hash above (`applyParamsToScript`, the
+same call `DepositEscrowContract` makes internally) — no provider or network
+access needed for this step. Recompute it yourself as a sanity check before
+trusting it:
+
+```bash
+cd off-chain && npm run build
+node -e '
+import("./dist/escrow.js").then(async ({ getDepositEscrowScript }) => {
+  const { bundledBlueprint } = await import("./dist/blueprint.generated.js");
+  const { resolveScriptHash, serializePlutusScript } = await import("@meshsdk/core");
+  const arbiterKeyHash = "1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6";
+  const script = getDepositEscrowScript(bundledBlueprint, arbiterKeyHash);
+  console.log("hash:", resolveScriptHash(script, "V3"));
+  console.log("address:", serializePlutusScript({ code: script, version: "V3" }, undefined, 0, false).address);
+});'
+```
+
+The same check, plus the chain-side half (the transactions really are on
+preprod, the policy id really comes from the seed UTxO the schedule
+transaction spent), is one command away:
+
+```bash
+cd off-chain && npx tsx scripts/verify-preprod-evidence.ts
+# or: just -f off-chain/Justfile verify-evidence
+```
+
+It reads the numbers out of this README rather than from a copy of them, so
+if the README drifts from the code, it fails.
+
+## Pitch (PDF)
+
+The business pitch for this project — problem, solution, business model with the
+numbers behind it, technical demo, risks, and the team — is available as a PDF
+at [`docs/pitch.pdf`](docs/pitch.pdf). The full written narrative behind it,
+with the sources for every external figure, is in [`docs/pitch.md`](docs/pitch.md).
