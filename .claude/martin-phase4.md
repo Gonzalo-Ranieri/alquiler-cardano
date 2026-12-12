@@ -40,8 +40,23 @@
   - `focus-primary.png` — visible focus ring
 - live app: `http://localhost:5174/` (Vite dev server on this branch; 5173 belongs to another project)
 - localisation: none — the product is English-only, there is no locale catalog to keep in step
-- diff-hash verified: `bd612ad4b3e2248ebbe7d050795b478adfd988ae` @ 2026-12-11
+- diff-hash verified: `e271f1179f2dc624cfc22020eb02d74b9d5a7531` @ 2026-12-11
 - manual LGTM: pending
+
+## Typography and clarity pass (added after the first verify)
+
+Two lanes landed on top of the verified branch, each in its own worktree so
+they could not collide: `feat/ui-iosevka` sets chain data (amounts, hashes,
+timestamps, the exported transaction) in Iosevka, self-hosted as two subset
+woff2 files totalling 48 KB -- against 984 KB per weight for the published
+package, and 106 KB of Fira Code that leaves Google Fonts. `feat/ui-clarity`
+adds a 20-term glossary, an accessible tooltip (focus, `aria-describedby`,
+Escape, and a touch path), and rewrites the densest copy.
+
+It also corrected a factual error in the old copy: "every action here needs
+two signatures" was false. Opening a dispute takes one signature, and so does
+a refund after the deadline. The screens now say which case is which, backed
+by `spec/dispute.md` and the builders.
 
 ## Gate evidence (this session, after the last edit)
 
@@ -56,6 +71,7 @@ just test    ->  on-chain: Summary 109 checks, 0 errors, 0 warnings
                  frontend:  Test Files 4 passed (4)              Tests 19 passed (19)
                  devnet:    Test Files 9 passed (9)              Tests 51 passed (51)
                  All tests passed
+                 (re-run after both UI lanes merged: same result, frontend now 20 tests)
 
 npx oxlint   ->  exit 0, no warnings
 ```
