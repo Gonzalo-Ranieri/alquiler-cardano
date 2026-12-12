@@ -112,7 +112,8 @@ vi.mock('@meshsdk/react', () => ({
 }))
 
 vi.mock('../lib/chain.ts', () => ({
-  tryCreateChainConnection: () => ({ connection: mocks.connection }),
+  tryCreateChainConnection: async () => ({ connection: mocks.connection }),
+  isLocalDevnet: () => false,
 }))
 
 vi.mock('../lib/contracts.ts', () => ({

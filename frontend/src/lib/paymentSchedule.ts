@@ -55,11 +55,35 @@ export function seedRefsFromInputs(inputs: readonly unknown[]): SeedRef[] {
   return refs
 }
 
+/** A 32-byte hex hash, the only shape a transaction hash has. */
+const TX_HASH = /^[0-9a-f]{64}$/i
+
+/**
+ * Parse `VITE_PAYMENT_SEED` (`<64 hex>:<index>`).
+ *
+ * Returns `undefined` for anything that is not exactly that: a missing index,
+ * a negative one, a trailing segment, or a hash that is not 32 bytes. Guessing
+ * at a malformed value would derive a policy id for a UTxO that does not
+ * exist, which reads as "no schedule" further down — indistinguishable from
+ * the deployment simply having no schedule.
+ */
+export function seedFromEnv(raw: string | undefined): SeedRef | undefined {
+  const value = (raw ?? '').trim()
+  if (value === '') return undefined
+  const parts = value.split(':')
+  if (parts.length !== 2) return undefined
+  const [txHash, index] = parts
+  if (!TX_HASH.test(txHash)) return undefined
+  if (!/^\d+$/.test(index)) return undefined
+  const outputIndex = Number(index)
+  if (!Number.isSafeInteger(outputIndex)) return undefined
+  return { txHash, outputIndex }
+}
+
 /**
  * The scripts of the schedule created by `createTxHash`, or `undefined` when
  * there is no schedule for it.
- */
-export async function resolvePaymentScripts(
+ */export async function resolvePaymentScripts(
   contract: PaymentContract,
   provider: IFetcher,
   createTxHash: string,
@@ -68,6 +92,16 @@ export async function resolvePaymentScripts(
   const candidates = seedRefsFromInputs(tx.inputs ?? []).map((ref) =>
     contract.getScripts(ref),
   )
+  // Some indexers do not return a transaction's inputs from `fetchTxInfo` —
+  // Yaci DevKit's is one. When the inputs are there they are authoritative;
+  // `VITE_PAYMENT_SEED` (`<txHash>:<index>`) is the fallback for an indexer
+  // that hides them, so the console does not report "no schedule" for a
+  // schedule that exists. A malformed value is ignored rather than guessed at:
+  // `"abc:"` is not index 0, and `"abc:-1"` is not a UTxO.
+  if (candidates.length === 0) {
+    const ref = seedFromEnv(import.meta.env.VITE_PAYMENT_SEED)
+    if (ref !== undefined) candidates.push(contract.getScripts(ref))
+  }
   const results = await Promise.allSettled(
     candidates.map((scripts) => contract.readState(scripts)),
   )

@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PaymentContract } from 'alquiler-cardano-off-chain'
 
-import { resolvePaymentScripts, seedRefsFromInputs } from './paymentSchedule.ts'
+import {
+  resolvePaymentScripts,
+  seedFromEnv,
+  seedRefsFromInputs,
+} from './paymentSchedule.ts'
 
 // The rent schedule is found through the transaction that created it: the
 // minting policy is parameterised with the seed UTxO, so the schedule's
@@ -22,6 +26,47 @@ describe('seedRefsFromInputs', () => {
 
   it('skips what it cannot read', () => {
     expect(seedRefsFromInputs([{ nothing: true }, null, 7])).toEqual([])
+  })
+})
+
+describe('seedFromEnv', () => {
+  const HASH = 'ab'.repeat(32)
+
+  it('reads a well-formed seed', () => {
+    expect(seedFromEnv(`${HASH}:1`)).toEqual({ txHash: HASH, outputIndex: 1 })
+  })
+
+  it('reads index zero', () => {
+    expect(seedFromEnv(`${HASH}:0`)).toEqual({ txHash: HASH, outputIndex: 0 })
+  })
+
+  it('rejects a missing index rather than assuming zero', () => {
+    expect(seedFromEnv(HASH)).toBeUndefined()
+  })
+
+  it('rejects an empty index', () => {
+    expect(seedFromEnv(`${HASH}:`)).toBeUndefined()
+  })
+
+  it('rejects a negative index', () => {
+    expect(seedFromEnv(`${HASH}:-1`)).toBeUndefined()
+  })
+
+  it('rejects a fractional index', () => {
+    expect(seedFromEnv(`${HASH}:1.5`)).toBeUndefined()
+  })
+
+  it('rejects a hash that is not 32 bytes', () => {
+    expect(seedFromEnv(`abcd:0`)).toBeUndefined()
+  })
+
+  it('rejects a trailing segment', () => {
+    expect(seedFromEnv(`${HASH}:1:2`)).toBeUndefined()
+  })
+
+  it('rejects an empty value', () => {
+    expect(seedFromEnv('')).toBeUndefined()
+    expect(seedFromEnv(undefined)).toBeUndefined()
   })
 })
 

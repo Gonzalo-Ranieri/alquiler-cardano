@@ -18,14 +18,21 @@
 ////   early-breach condition" the ticket asks for.
 //// - `Deposit`: always rejected as a *spend* redeemer for this script — see
 ////   "Why `Deposit` is not a spend check" below.
-//// - `StartDispute`: always rejected. Its resolution logic belongs to the
-////   shared dispute ticket (B3) and is explicitly out of scope here; this
-////   validator only needs to not let it through as a no-op escape hatch.
+//// - `StartDispute`: moves the escrow from `Active` to `InDispute` without
+////   moving any funds. Either the landlord or the tenant may open it, alone;
+////   the successor output has to sit at this escrow's own address, carry at
+////   least the spent value, and carry the same datum with the state changed.
+//// - `ResolveDispute { to_landlord }`: settles a contested escrow. Requires
+////   two of the three parties — landlord, tenant, the arbiter parameter — among
+////   the transaction's required signers, and the party that receives the
+////   deposit has to be one of them.
 ////
-//// Both `ReleaseToLandlord` and `RefundToTenant` additionally require
+//// The dispute flow is specified in `spec/dispute.md`.
+////
+//// `ReleaseToLandlord` and `RefundToTenant` additionally require
 //// `datum.state == Active`: a deposit already `Released`/`Refunded` has
-//// nothing left to pay out, and resolving `InDispute` back to a terminal
-//// state is B3's responsibility, not this ticket's.
+//// nothing left to pay out, and a contested deposit is exited through
+//// `ResolveDispute`, not through the bilateral paths.
 ////
 //// ## Payouts are scoped to the spent escrow UTxO
 ////
@@ -448,9 +455,15 @@ test fail_release_to_landlord_when_already_released() fail {
   deposit_escrow.spend(arbiter_vkh, Some(datum), ReleaseToLandlord, mock_output_reference(0), tx)
 }
 
-// --- rejection: ResolveDispute is a placeholder until the quorum lands ---
+// --- rejection: resolving needs a contested escrow, a quorum and a payout.
+//
+// This is the weakest of the resolve rejections and it is kept only as a
+// smoke alarm: an empty transaction satisfies none of the three conditions at
+// once, so it would still pass if `validate_resolve` were deleted outright.
+// The conditions are each isolated in the `fail_resolve_dispute_*` tests
+// below, which is where the real coverage is.
 
-test fail_resolve_dispute_is_rejected() fail {
+test fail_resolve_dispute_without_quorum_or_payout() fail {
   let datum = test_datum()
   deposit_escrow.spend(arbiter_vkh, 
     Some(datum),

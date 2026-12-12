@@ -20,8 +20,8 @@ import {
   ReceiptIcon,
   ShieldIcon,
 } from '../components/icons.tsx'
-import { tryCreateChainConnection } from '../lib/chain.ts'
-import { DEPLOYMENT } from '../lib/deployment.ts'
+import { isLocalDevnet, tryCreateChainConnection } from '../lib/chain.ts'
+import { CREATE_TX_HASHES, DEPLOYMENT } from '../lib/deployment.ts'
 import {
   ESCROW_STATE_HINTS,
   ESCROW_STATE_LABELS,
@@ -72,15 +72,13 @@ const ESCROW_TONES: Record<string, BadgeTone> = {
 
 export default function LandlordRoute() {
   const { connected, wallet, address } = useWallet()
-  const [connection] = useState(() => tryCreateChainConnection())
-  const connectedWallet = connected
+    const connectedWallet = connected
     ? (wallet as TxWallet | undefined)
     : undefined
   const lease = useLeaseData(
-    connection.connection,
+    tryCreateChainConnection,
     connectedWallet,
     address,
-    connection.error,
   )
   // Proves the "alquiler-cardano-off-chain" import path resolves in a browser
   // bundle — see src/lib/offChainSmokeTest.ts.
@@ -123,7 +121,7 @@ export default function LandlordRoute() {
         actions: (
           <EscrowActions
             escrow={data.escrow}
-            connection={connection.connection}
+            connect={tryCreateChainConnection}
             wallet={connectedWallet}
             address={address}
           />
@@ -161,7 +159,7 @@ export default function LandlordRoute() {
 
     return found
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lease.data, connection.connection, connectedWallet, address])
+  }, [lease.data, connectedWallet, address])
 
   const isLandlord =
     lease.data !== undefined &&
@@ -376,15 +374,20 @@ export default function LandlordRoute() {
                 <div>
                   <dt>Deposit opened in</dt>
                   <dd>
-                    <a
-                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="View the transaction that opened the deposit in Cardanoscan"
-                    >
-                      {DEPLOYMENT.escrow.createTxHash.slice(0, 20)}…
-                      <ExternalIcon size={13} />
-                    </a>
+                    {isLocalDevnet() ? (
+                      // A local devnet's transactions are not on any explorer.
+                      <code>{CREATE_TX_HASHES.escrow.slice(0, 20)}…</code>
+                    ) : (
+                      <a
+                        href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${CREATE_TX_HASHES.escrow}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="View the transaction that opened the deposit in Cardanoscan"
+                      >
+                        {CREATE_TX_HASHES.escrow.slice(0, 20)}…
+                        <ExternalIcon size={13} />
+                      </a>
+                    )}
                   </dd>
                 </div>
                 <div>

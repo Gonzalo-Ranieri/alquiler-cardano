@@ -118,6 +118,21 @@ hash. It has to be built after `startDispute` lands.
 
 ---
 
+## 3b. What the demo cannot do — say it before a judge finds it
+
+Three gaps that are real, known, and better stated than discovered:
+
+| Gap | What it means | Why it is acceptable today |
+|---|---|---|
+| **No lease creation in the UI** | The console reads and acts on the deployed escrow and schedule; there is no form that calls `createDeposit` or `createSchedule`. | Both builders exist, are tested, and are what created the on-chain transactions. The demo deployment is single-lease by design, not because the contract cannot do more. |
+| **One escrow per deployment address** | `deposit_escrow` has no per-lease identity token, so `readEscrowState()` returns the first datum-carrying UTxO at the script address. | Only one lease exists under this arbiter, so the ambiguity cannot bite. The fix is the one-shot token the payment schedule already uses — see `spec/escrow.md`, *Known limitation*. |
+| **No submit step for a two-signature transaction** | The console builds, signs partially and exports the transaction; once both signatures exist, nothing in the repo takes the signed bytes and submits them. | Preprod is out of reach for the demo anyway (the two missing transactions are blocked on a key), so the demo never reaches that step. Say "the signed blob goes to any Cardano submit endpoint" rather than claiming a button exists. |
+
+If asked "can a landlord onboard a second tenant?", the honest answer is:
+the contract supports it (`createDeposit` + `createSchedule` take any parties),
+the console only shows the deployed one, and the escrow reader would need the
+per-lease token before it could tell two deposits apart safely.
+
 ## 4. What is decided — do not re-open
 
 | Decision | Why |

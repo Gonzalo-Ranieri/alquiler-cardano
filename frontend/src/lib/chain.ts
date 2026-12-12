@@ -1,5 +1,7 @@
 import {
   BlockfrostProvider,
+  YaciProvider,
+  customNetwork,
   type IFetcher,
   type ISubmitter,
   type NetworkInput,
@@ -41,16 +43,24 @@ export function demeterBaseUrl(network: CardanoNetwork): string {
 /**
  * Build the chain provider.
  *
- * Mesh's `BlockfrostProvider` only sets an auth header in its project-id
- * mode, where it assumes Blockfrost's own `project_id` header. Demeter
- * authenticates every request with `dmtr-api-key` instead, so the header is
- * set by hand — the same workaround `off-chain/src/node.ts` uses, for the same
- * reason.
+ * A local devnet wins over Demeter, exactly as it does on the Node side: if
+ * `VITE_INDEXER_URL` is set, the app reads and submits against that
+ * Blockfrost-compatible endpoint (Yaci DevKit serves one at
+ * `http://localhost:8080/api/v1/`) and no key is involved. Otherwise it talks
+ * to Demeter, which authenticates every request with `dmtr-api-key`.
+ *
+ * Mesh's `BlockfrostProvider` only sets an auth header in its project-id mode,
+ * where it assumes Blockfrost's own `project_id` header, so for Demeter the
+ * header is set by hand — the same workaround `off-chain/src/node.ts` uses.
  */
 export function createProvider(
   network: CardanoNetwork,
   apiKey: string,
+  indexerUrl: string,
 ): ChainProvider {
+  if (indexerUrl !== '') {
+    return new YaciProvider(indexerUrl) as unknown as ChainProvider
+  }
   const provider = new BlockfrostProvider(demeterBaseUrl(network))
   const withHeader = provider as unknown as {
     _axiosInstance: {
@@ -61,10 +71,21 @@ export function createProvider(
   return provider
 }
 
+/**
+ * Whether the console is reading a local devnet rather than a public network.
+ *
+ * A devnet's transactions do not exist on an explorer, so a link to one would
+ * be a 404 dressed as evidence.
+ */
+export function isLocalDevnet(): boolean {
+  return (import.meta.env.VITE_INDEXER_URL ?? '').trim() !== ''
+}
+
 /** The connection settings this browser was built with. */
 export function readChainConfig(): {
   network: CardanoNetwork
   apiKey: string
+  indexerUrl: string
 } {
   const raw = (import.meta.env.VITE_CARDANO_NETWORK ?? '').trim()
   const network = (raw === '' ? DEPLOYMENT.network : raw) as CardanoNetwork
@@ -73,21 +94,84 @@ export function readChainConfig(): {
       `Unknown Cardano network "${network}". Use one of ${NETWORKS.join(', ')}.`,
     )
   }
+  const indexerUrl = (import.meta.env.VITE_INDEXER_URL ?? '').trim()
   const apiKey = (import.meta.env.VITE_DEMETER_API_KEY ?? '').trim()
-  if (apiKey === '') {
+  // A local devnet needs no key; anything else does.
+  if (indexerUrl === '' && apiKey === '') {
     throw new ChainConfigError(
-      'VITE_DEMETER_API_KEY is not set. Copy frontend/.env.example to ' +
-        'frontend/.env.local and fill in the Demeter API key — the frontend ' +
+      'No chain connection is configured. Set VITE_INDEXER_URL to a local ' +
+        'devnet (e.g. http://localhost:8080/api/v1/), or copy frontend/.env.example ' +
+        'to frontend/.env.local and fill in the Demeter API key — the frontend ' +
         'reads the chain straight from the browser.',
     )
   }
-  return { network, apiKey }
+  return { network, apiKey, indexerUrl }
 }
 
 /** The connection to the chain, or a configuration error. */
-export function createChainConnection(): ChainConnection {
-  const { network, apiKey } = readChainConfig()
-  return { provider: createProvider(network, apiKey), network }
+export async function createChainConnection(): Promise<ChainConnection> {
+  const { network, apiKey, indexerUrl } = readChainConfig()
+  const provider = createProvider(network, apiKey, indexerUrl)
+  return {
+    provider,
+    network: await resolveNetworkInput(network, indexerUrl, provider),
+  }
+}
+
+/**
+ * The `network` a transaction builder must use.
+ *
+ * Preprod, preview and mainnet have fixed slot clocks, so the name is enough.
+ * A local devnet restarts with a new genesis: its slot 0 is *today*, not
+ * 2022, so a builder told "preprod" would convert a POSIX validity bound into
+ * a slot about four and a half years in the devnet's future, and the node
+ * would reject every transaction that carries one. The slot length and the
+ * start time therefore come from the devnet itself, exactly as
+ * `off-chain/src/node.ts`'s `resolveNetwork` does on the Node side.
+ */
+async function resolveNetworkInput(
+  network: CardanoNetwork,
+  indexerUrl: string,
+  provider: ChainProvider,
+): Promise<NetworkInput> {
+  if (indexerUrl === '') return network
+
+  let slotLengthMs = 1000
+  let epochLength = 432000
+  let magic: number | undefined
+  try {
+    const genesis = await (provider as unknown as {
+      get: (path: string) => Promise<Record<string, unknown>>
+    }).get('genesis')
+    if (Number(genesis?.slot_length) > 0) {
+      slotLengthMs = Number(genesis.slot_length) * 1000
+    }
+    if (Number(genesis?.epoch_length) > 0) {
+      epochLength = Number(genesis.epoch_length)
+    }
+    if (Number.isSafeInteger(genesis?.network_magic)) {
+      magic = Number(genesis.network_magic)
+    }
+  } catch {
+    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
+  }
+  const block = await (provider as unknown as {
+    get: (path: string) => Promise<Record<string, unknown>>
+  }).get('blocks/latest')
+  const slot = Number(block?.slot)
+  const time = Number(block?.time)
+  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
+    throw new ChainConfigError(
+      'The devnet returned no latest block, so its slot timing cannot be derived.',
+    )
+  }
+  return customNetwork({
+    name: 'devnet',
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
+    epochLength,
+  })
 }
 
 /**
@@ -96,12 +180,12 @@ export function createChainConnection(): ChainConnection {
  * The frontend is expected to run without an API key — it then shows the
  * leases it cannot read instead of crashing.
  */
-export function tryCreateChainConnection(): {
+export async function tryCreateChainConnection(): Promise<{
   connection?: ChainConnection
   error?: string
-} {
+}> {
   try {
-    return { connection: createChainConnection() }
+    return { connection: await createChainConnection() }
   } catch (error) {
     return { error: errorMessage(error) }
   }

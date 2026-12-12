@@ -7,7 +7,7 @@ import type {
 
 import type { ChainConnection } from './chain.ts'
 import { createEscrowContract, createPaymentContract } from './contracts.ts'
-import { DEPLOYMENT } from './deployment.ts'
+import { CREATE_TX_HASHES } from './deployment.ts'
 import { errorMessage } from './errors.ts'
 import { resolvePaymentScripts } from './paymentSchedule.ts'
 import { useAsync, type AsyncState } from './useAsync.ts'
@@ -31,12 +31,12 @@ export type LeaseData = {
 }
 
 export function useLeaseData(
-  connection: ChainConnection | undefined,
+  connect: () => Promise<{ connection?: ChainConnection; error?: string }>,
   wallet: TxWallet | undefined,
   walletAddress: string | undefined,
-  configError: string | undefined,
 ): AsyncState<LeaseData> {
   return useAsync(async () => {
+    const { connection, error: configError } = await connect()
     if (connection === undefined) {
       throw new Error(
         configError ?? 'The frontend is not configured to reach the chain',
@@ -55,7 +55,7 @@ export function useLeaseData(
       scripts = await resolvePaymentScripts(
         paymentContract,
         connection.provider,
-        DEPLOYMENT.payment.createTxHash,
+        CREATE_TX_HASHES.payment,
       )
       payment =
         scripts === undefined ? undefined : await paymentContract.readState(scripts)
@@ -66,5 +66,5 @@ export function useLeaseData(
     }
 
     return { escrow, scripts, payment, paymentError }
-  }, [connection, walletAddress, configError])
+  }, [connect, walletAddress])
 }
