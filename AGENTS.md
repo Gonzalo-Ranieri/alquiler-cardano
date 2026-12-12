@@ -95,6 +95,139 @@ Then run `/cardano-context` to persist Cardano directives into this project. (Ot
 - `setup-devnet` — local devnet / testnet setup and connection
 - `query-chain` — choosing how to read chain data (Blockfrost / Ogmios / indexers)
 
+## Current state — and what the next lane inherits
+
+The escrow's dispute flow (ticket **B3**) landed on `staging` on 2026-12-10.
+It is the reference for the lanes that follow it. **Take these as decided; do
+not re-open them.** The human-facing version of this section, with the
+concrete steps for the next lane, is
+[`docs/handoff-b3-dispute.md`](docs/handoff-b3-dispute.md).
+
+### What changed on chain
+
+- `deposit_escrow` is now **parameterised**:
+  `validator deposit_escrow(arbiter: VerificationKeyHash)`. The arbiter is a
+  **deployment constant** — the third party of the two-of-three quorum — not a
+  field of the datum, so whoever creates the escrow cannot pick the third
+  party of their own dispute. **Consequence: the escrow's script hash, and
+  with it its script address, changed.** The deployed value goes in the
+  README with the preprod addresses (D3b).
+- `EscrowRedeemer` is **v2**. `ResolveDispute { to_landlord: Bool }` was
+  **appended last**, so the constructor indices of `Deposit` (0),
+  `ReleaseToLandlord` (1), `RefundToTenant` (2) and `StartDispute` (3) do not
+  move. `StartDispute` is no longer a rejected placeholder: it is implemented.
+- `StartDispute` moves the escrow from `Active` to `InDispute` **without moving
+  funds**: the successor output has to sit at the escrow's own address, carry at
+  least the spent value, and carry the same datum with the state changed.
+  `ResolveDispute` pays the whole deposit to one party.
+- **Payouts are scoped to the escrow that pays them.** `paid_to` counts an
+  output toward the payout only when it is addressed to the party **and** carries
+  `InlineDatum(own_ref)` — the escrow's own `OutputReference`. Every payout
+  output therefore has to be tagged with it, the same way the payment protocol
+  tags rent with the schedule's reference. One payout cannot satisfy two
+  escrows.
+
+### What changed off chain
+
+- `DepositEscrowContract` takes an `arbiterKeyHash` (28 bytes of hex) and
+  derives its script address from the **parameterised** script. A contract that
+  does not apply the parameter derives a **different address** than the chain
+  runs — the deposit would lock where nobody can spend it from.
+- The quorum is counted over the transaction's **required signers**, declared
+  with `guard.pubKey({ keyHash })`. A party that only signs because it owns an
+  input it spends (the fee payer, say) is **not** in that set and does not
+  count toward the quorum.
+- `readEscrowState()` reads the escrow's datum and state from chain
+  (`active | released | refunded | in_dispute`) — the interface the dashboards
+  (D1.1, D2.2) consume.
+- The Plutus data codec lives in its own module, `off-chain/src/plutus-data.ts`,
+  shared by the escrow and the payment protocol. **One codec, not two.**
+
+### The frontend (Phase 4)
+
+`frontend/` is a Vite + React app that imports the off-chain package as a local
+`file:` dependency. Two facts that cost an afternoon if you miss them:
+
+- **The off-chain package has to be built before the frontend resolves it.**
+  `just build` does it in order; the root `Justfile` makes both frontend targets
+  depend on `build-off-chain`.
+- **Node built-ins need polyfills.** The MeshJS dependency tree (`bip39 →
+  pbkdf2 → readable-stream`, via `@utxos/sdk`) reads `global`, `process` and
+  `Buffer`. Without `vite-plugin-node-polyfills` the page renders blank and the
+  console shows `Class extends value undefined`. It is configured; do not remove
+  it.
+
+`just test` runs the frontend suite too (Vitest). The app reads
+`frontend/.env.local` (`VITE_`-prefixed), **never** the root `.env`.
+
+The write flow for any escrow action is **build & export**, not a one-click
+button: the action needs two signatures and the quorum counts required signers.
+Read `spec/dispute.md`, section *The write flow in the frontend*.
+
+### The devnet gate
+
+`just test` starts an ephemeral Yaci devnet. Two things it learned to do, both
+because they made the gate red for reasons that had nothing to do with the code:
+
+- the teardown waits for the devnet's ports (8080, 8090, 10000) to be released,
+  because a JVM that outlives the process tree leaves the next run talking to a
+  half-dead devnet that answers on the indexer and refuses on the submit API;
+- the integration suites fund wallets through `fundAddress`
+  (`off-chain/src/test-support/funding.ts`), which retries the faucet and falls
+  back to the devnet's genesis account. Yaci's admin faucet answers HTTP 500
+  "Topup failed" whenever a top-up arrives before the previous one confirms.
+
+### The three things to accept
+
+1. **The quorum counts declared signers, not signers.** A transaction can carry
+   three witnesses and still have a quorum of two. Declare the two parties
+   with `guard.pubKey`; do not try to infer the quorum from the witnesses.
+2. **The recipient has to be one of the two who sign** — "the winner plus one
+   other". It keeps the escrow's standing rule that money only moves to a
+   party that agreed.
+3. **Arbitration replaces unanimity once contested.** While an escrow is
+   `InDispute`, the arbiter's signature can substitute for the
+   counterparty's. That is the deliberate trade-off of B3: the alternative is
+   a deposit that can never be recovered. It is invariant 9 of
+   [`spec/dispute.md`](spec/dispute.md).
+
+### Still open — decide before the final commit
+
+- **A split resolution** (damages) is out of scope **by decision**, not by
+  oversight: the whole deposit goes to one side. A split pays both parties, so
+  both would have to sign, and the arbiter could no longer force an outcome.
+  Revisit it only if the demo needs a damages breakdown.
+
+### Phase 4 status — for whoever picks this up
+
+- **The screens are done** (`/tenant`, `/landlord`, `/`): pay from the browser,
+  append-only receipt history, deposit state, lease index, and the escrow
+  actions as build & export.
+- **Preprod is partially done.** `createDeposit` (B1) and `createSchedule`
+  (B2, mint) are on chain. The `registerPayment` (B2, spend) and the
+  `startDispute` → `resolveDispute` pair (B3) are **not**, and the block is one
+  mnemonic, not a decision: see `docs/gonza-read.md` §3.
+- **`master` has not been promoted.** It is still the initial scaffold, and it
+  is the commit the judges read.
+
+### Already decided — do not re-open
+
+- **The deployment's arbiter.** Decided: payment key hash
+  `1c9905666f79076e74a789770c25f4ab3624b3baee851db66b3b97b6`, a throwaway
+  key distinct from the landlord and tenant demo wallets. It is the
+  `deposit_escrow` validator parameter, so it fixes the escrow's script address
+  (`addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw`, script
+  hash `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8`). **Changing
+  it changes the address and invalidates the registered preprod transaction** —
+  revisit only before a mainnet deployment, and then everything derived from it
+  has to be recomputed.
+- **Double satisfaction — fixed.** The escrow's `paid_to` now counts an output
+  toward the payout only when it is addressed to the party **and** carries
+  `InlineDatum(own_ref)`, the escrow's own `OutputReference`. That is what
+  `payment.ak`'s `paid_to_landlord` has always done, and it is what stops one
+  payout from satisfying two escrows at once. It applies to
+  `ReleaseToLandlord`, `RefundToTenant` **and** `ResolveDispute`.
+
 ## Gotchas
 
 - **Don't hand-edit connection URLs in `.env`.** They're populated at runtime by whichever component provides a local endpoint (see Golden rule 3). Blank is a valid state — it means "use the public fallback."
