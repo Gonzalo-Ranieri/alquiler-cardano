@@ -7,7 +7,7 @@ import type {
 
 import type { ChainConnection } from './chain.ts'
 import { createEscrowContract, createPaymentContract } from './contracts.ts'
-import { CREATE_TX_HASHES, DEPLOYMENT } from './deployment.ts'
+import { CREATE_TX_HASHES } from './deployment.ts'
 import { errorMessage } from './errors.ts'
 import { resolvePaymentScripts } from './paymentSchedule.ts'
 import { useAsync, type AsyncState } from './useAsync.ts'

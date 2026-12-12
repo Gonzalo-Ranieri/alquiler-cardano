@@ -69,15 +69,16 @@ export async function resolvePaymentScripts(
     contract.getScripts(ref),
   )
   // Some indexers do not return a transaction's inputs from `fetchTxInfo` —
-  // Yaci DevKit's is one. When the seed is known out of band (`VITE_PAYMENT_SEED`
-  // as `<txHash>:<index>`), use it rather than reporting "no schedule" for a
+  // Yaci DevKit's is one. When the inputs are there they are authoritative;
+  // `VITE_PAYMENT_SEED` (`<txHash>:<index>`) is the fallback for an indexer
+  // that hides them, so the console does not report "no schedule" for a
   // schedule that exists.
-  const configured = (import.meta.env.VITE_PAYMENT_SEED ?? '').trim()
-  if (configured !== '') {
+  if (candidates.length === 0) {
+    const configured = (import.meta.env.VITE_PAYMENT_SEED ?? '').trim()
     const [txHash, index] = configured.split(':')
     const outputIndex = Number(index)
-    if (txHash && Number.isInteger(outputIndex)) {
-      candidates.unshift(contract.getScripts({ txHash, outputIndex }))
+    if (txHash && configured !== '' && Number.isInteger(outputIndex)) {
+      candidates.push(contract.getScripts({ txHash, outputIndex }))
     }
   }
   const results = await Promise.allSettled(

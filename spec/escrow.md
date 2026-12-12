@@ -119,3 +119,24 @@ builds the output. It is intentionally **not** wired into the validator's
   contested cases are settled by the two-of-three quorum of ticket B3
   ([`dispute.md`](dispute.md)).
 - Partial resolutions: the whole deposit goes to one party, never a split.
+
+## Known limitation: one escrow per deployment address
+
+`deposit_escrow` is unparameterised apart from the arbiter, so **every** lease
+under one deployment shares a single script address, and the escrow datum
+carries no per-lease identity token. `readEscrowState()` therefore returns the
+first UTxO at that address that carries an inline datum.
+
+The payment protocol does not have this problem: `payment_schedule` mints a
+one-shot thread token per schedule and the spending validator requires the
+state UTxO to carry exactly one, so `readState()` can tell two schedules apart
+and throws if it ever finds more than one.
+
+This is masked today because the demo deployment holds a single lease. It stops
+being theoretical the moment two leases exist under the same arbiter: the
+reader would show the wrong tenant's deposit instead of failing loudly.
+
+**Trigger to fix it:** the first deployment that manages more than one lease.
+The fix is the pattern the payment schedule already uses — mint a one-shot
+token with the escrow and require it on every spend, then key the reader by
+that token instead of by address.

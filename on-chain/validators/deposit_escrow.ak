@@ -18,14 +18,21 @@
 ////   early-breach condition" the ticket asks for.
 //// - `Deposit`: always rejected as a *spend* redeemer for this script — see
 ////   "Why `Deposit` is not a spend check" below.
-//// - `StartDispute`: always rejected. Its resolution logic belongs to the
-////   shared dispute ticket (B3) and is explicitly out of scope here; this
-////   validator only needs to not let it through as a no-op escape hatch.
+//// - `StartDispute`: moves the escrow from `Active` to `InDispute` without
+////   moving any funds. Either the landlord or the tenant may open it, alone;
+////   the successor output has to sit at this escrow's own address, carry at
+////   least the spent value, and carry the same datum with the state changed.
+//// - `ResolveDispute { to_landlord }`: settles a contested escrow. Requires
+////   two of the three parties — landlord, tenant, the arbiter parameter — among
+////   the transaction's required signers, and the party that receives the
+////   deposit has to be one of them.
 ////
-//// Both `ReleaseToLandlord` and `RefundToTenant` additionally require
+//// The dispute flow is specified in `spec/dispute.md`.
+////
+//// `ReleaseToLandlord` and `RefundToTenant` additionally require
 //// `datum.state == Active`: a deposit already `Released`/`Refunded` has
-//// nothing left to pay out, and resolving `InDispute` back to a terminal
-//// state is B3's responsibility, not this ticket's.
+//// nothing left to pay out, and a contested deposit is exited through
+//// `ResolveDispute`, not through the bilateral paths.
 ////
 //// ## Payouts are scoped to the spent escrow UTxO
 ////
