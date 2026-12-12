@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork } from "./node.js";
+import { fundAddress } from "./test-support/funding.js";
 
 // End-to-end integration test: a full mint→lock→redeem round-trip against a
 // real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
@@ -105,8 +106,8 @@ async function confirmed(
     // Fund from the faucet: a small UTxO usable as collateral + a large one to
     // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. Wait until both
     // UTxOs are indexed before building a transaction.
-    await provider.addressTopup(address, "10"); // 10 ADA (collateral)
-    await provider.addressTopup(address, "10000"); // 10,000 ADA (funds)
+    await fundAddress(provider, address, "10"); // 10 ADA (collateral)
+    await fundAddress(provider, address, "200"); // 200 ADA (the gift card locks 5)
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 2,
