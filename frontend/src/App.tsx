@@ -1,12 +1,20 @@
 import { Link, NavLink, Outlet } from 'react-router-dom'
 
 import AddressChip from './components/AddressChip.tsx'
+import InfoHint from './components/InfoHint.tsx'
 import WalletConnect from './components/WalletConnect.tsx'
 import { BrandMark } from './components/icons.tsx'
 import { DEPLOYMENT } from './lib/deployment.ts'
 
 // The product shell: brand, primary navigation, the network the app is bound
-// to, the escrow's address, and the wallet. Every route renders inside it.
+// to, the deposit contract's address, and the wallet. Every route renders
+// inside it.
+//
+// The strip below the header is the only place every screen shares, so it
+// carries no vocabulary a first-time reader would have to decode: the network
+// says it is a test network, the address says "deposit contract", and the rule
+// says what it means instead of naming the quorum's shape. The explanations
+// live behind the hints, which read from the same glossary as the consoles.
 //
 // Routes live in src/routes/ — see that directory for D1.1/D1.2 and D2.1/D2.2.
 
@@ -52,28 +60,25 @@ function App() {
 
         <div className="chain-strip">
           <div className="chain-strip__inner">
-            <span
-              className="net-chip"
-              title={`This console reads and writes Cardano ${DEPLOYMENT.network}`}
-            >
+            <span className="net-chip">
               <span className="net-chip__dot" aria-hidden="true" />
               {DEPLOYMENT.network}
             </span>
+            <InfoHint term="preprod" />
 
             <span className="chain-strip__divider" aria-hidden="true" />
 
             <AddressChip
               address={DEPLOYMENT.escrow.address}
-              label="escrow contract"
+              label="deposit contract"
               href={`https://${DEPLOYMENT.network}.cardanoscan.io/address/${DEPLOYMENT.escrow.address}`}
             />
 
             <span className="chain-strip__spacer" />
 
             <span className="chain-strip__meta">
-              Plutus V2
-              <span className="chain-strip__dot" aria-hidden="true" />
-              2-of-3 dispute quorum
+              Two signatures settle a dispute
+              <InfoHint term="quorum" />
             </span>
           </div>
         </div>
