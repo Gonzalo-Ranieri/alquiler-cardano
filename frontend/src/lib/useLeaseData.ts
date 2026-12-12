@@ -7,7 +7,7 @@ import type {
 
 import type { ChainConnection } from './chain.ts'
 import { createEscrowContract, createPaymentContract } from './contracts.ts'
-import { DEPLOYMENT } from './deployment.ts'
+import { CREATE_TX_HASHES, DEPLOYMENT } from './deployment.ts'
 import { errorMessage } from './errors.ts'
 import { resolvePaymentScripts } from './paymentSchedule.ts'
 import { useAsync, type AsyncState } from './useAsync.ts'
@@ -55,7 +55,7 @@ export function useLeaseData(
       scripts = await resolvePaymentScripts(
         paymentContract,
         connection.provider,
-        DEPLOYMENT.payment.createTxHash,
+        CREATE_TX_HASHES.payment,
       )
       payment =
         scripts === undefined ? undefined : await paymentContract.readState(scripts)

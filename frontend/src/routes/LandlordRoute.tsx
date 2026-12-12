@@ -21,7 +21,7 @@ import {
   ShieldIcon,
 } from '../components/icons.tsx'
 import { tryCreateChainConnection } from '../lib/chain.ts'
-import { DEPLOYMENT } from '../lib/deployment.ts'
+import { CREATE_TX_HASHES, DEPLOYMENT } from '../lib/deployment.ts'
 import {
   ESCROW_STATE_HINTS,
   ESCROW_STATE_LABELS,
@@ -377,12 +377,12 @@ export default function LandlordRoute() {
                   <dt>Deposit opened in</dt>
                   <dd>
                     <a
-                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
+                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${CREATE_TX_HASHES.escrow}`}
                       target="_blank"
                       rel="noreferrer"
                       aria-label="View the transaction that opened the deposit in Cardanoscan"
                     >
-                      {DEPLOYMENT.escrow.createTxHash.slice(0, 20)}…
+                      {CREATE_TX_HASHES.escrow.slice(0, 20)}…
                       <ExternalIcon size={13} />
                     </a>
                   </dd>
