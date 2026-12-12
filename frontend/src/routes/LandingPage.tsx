@@ -119,8 +119,8 @@ export default function LandingPage() {
           </div>
           <h2 className="role-card__title">Landlord</h2>
           <p className="role-card__text">
-            See every lease that names you and prepare the two-signature
-            transaction that settles the deposit.
+            See the deposit and rent schedule for this lease and prepare the
+            two-signature transaction that settles the deposit.
           </p>
           <ul className="role-card__list">
             <li>

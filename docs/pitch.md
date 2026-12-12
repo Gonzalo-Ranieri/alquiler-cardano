@@ -324,7 +324,7 @@ between the on-chain and off-chain sides.
 |---|---|---|
 | Aiken unit checks | **109 checks, 0 errors, 0 warnings** | `just test-on-chain` — 51 `deposit_escrow`, 40 `payment`, 13 `escrow` types, 5 `giftcard` |
 | Off-chain tests | **51 tests across 9 files** (unit + devnet integration) | `just test-off-chain` / devnet suite |
-| Frontend tests | **1 suite** (Vitest) | `just test-frontend` |
+| Frontend tests | **4 suites, 20 tests** (Vitest) | `just test-frontend` |
 | Blueprint | **10 compiled validators** (5 scripts × main + fallback branch) | `blueprint/plutus.json`, CIP-57 |
 | Devnet round-trip | create schedule → register payment → flag arrears; and deposit → dispute → 2-of-3 resolution | Yaci DevKit, live chain |
 | Preprod deployment | **Partial** — `createDeposit` (B1) and `createSchedule` (B2 mint) are on preprod; the script addresses, policy IDs and those tx hashes are in the README. The B2 spend and the B3 dispute transactions are still to be submitted | see §9 |
@@ -425,10 +425,14 @@ Stated plainly, because a technical jury will check.
   (`registerPayment`) and the B3 **dispute** (`startDispute` → `resolveDispute`
   with two signatures). Both need a provider key and the demo wallets'
   mnemonics, which are not in the repository.
-- **The frontend.** The rules also require a frontend that runs against
-  preprod with one documented command (e.g. `just frontend`) and an
-  `.env.example` accepting an externally supplied preprod provider key. Not
-  built yet.
+- **Wiring more than one lease into the frontend.** The landlord and tenant
+  screens (`just -f frontend/Justfile dev`, `.env.example` with an externally
+  supplied preprod provider key) are built and tested — they read and act on
+  a real escrow and payment schedule on preprod. What is not yet wired in is
+  a way to *create* a new lease from the running app (`createDeposit` /
+  `createSchedule` are only reachable today via the off-chain scripts, not a
+  UI flow) — today's demo is a single pre-seeded lease, not a multi-lease
+  product.
 - **Pricing validation.** Plan B's USD 10/property/month is a proposal, not a
   finding.
 

@@ -18,9 +18,11 @@
 ////   early-breach condition" the ticket asks for.
 //// - `Deposit`: always rejected as a *spend* redeemer for this script — see
 ////   "Why `Deposit` is not a spend check" below.
-//// - `StartDispute`: always rejected. Its resolution logic belongs to the
-////   shared dispute ticket (B3) and is explicitly out of scope here; this
-////   validator only needs to not let it through as a no-op escape hatch.
+//// - `StartDispute`: moves the escrow from `Active` to `InDispute` without
+////   moving funds (ticket B3). Either party alone may sign; the deposit
+////   stays locked at this same address with the same datum (amount,
+////   landlord, tenant, deadline), only its `state` field changes. See
+////   `validate_start_dispute` below.
 ////
 //// Both `ReleaseToLandlord` and `RefundToTenant` additionally require
 //// `datum.state == Active`: a deposit already `Released`/`Refunded` has
