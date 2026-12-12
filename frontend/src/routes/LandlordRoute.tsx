@@ -8,6 +8,7 @@ import Amount from '../components/Amount.tsx'
 import EmptyState from '../components/EmptyState.tsx'
 import ErrorSummary from '../components/ErrorSummary.tsx'
 import EscrowActions from '../components/EscrowActions.tsx'
+import InfoHint from '../components/InfoHint.tsx'
 import LoadingState from '../components/LoadingState.tsx'
 import Notice from '../components/Notice.tsx'
 import PageHeader from '../components/PageHeader.tsx'
@@ -21,6 +22,12 @@ import {
 } from '../components/icons.tsx'
 import { tryCreateChainConnection } from '../lib/chain.ts'
 import { DEPLOYMENT } from '../lib/deployment.ts'
+import {
+  ESCROW_STATE_HINTS,
+  ESCROW_STATE_LABELS,
+  isSettled,
+  type GlossaryKey,
+} from '../lib/glossary.ts'
 import {
   formatAda,
   formatDateTime,
@@ -47,10 +54,11 @@ type Lease = {
   title: string
   meta: string
   state: string
+  stateHint: GlossaryKey | undefined
   tone: BadgeTone
   amountLabel: string
   amount: string
-  facts: { label: string; value: ReactNode }[]
+  facts: { label: string; value: ReactNode; hint?: GlossaryKey }[]
   body?: ReactNode
   actions?: ReactNode
 }
@@ -88,19 +96,19 @@ export default function LandlordRoute() {
         id: 'escrow',
         kind: 'escrow',
         title: 'Security deposit',
-        meta: 'Escrow · Plutus V2',
-        state: data.escrow.state.replace('_', ' '),
+        meta: 'Locked by a contract, not a person',
+        state: ESCROW_STATE_LABELS[data.escrow.state],
+        stateHint: ESCROW_STATE_HINTS[data.escrow.state],
         tone: ESCROW_TONES[data.escrow.state] ?? 'neutral',
-        amountLabel:
-          data.escrow.state === 'released' ||
-          data.escrow.state === 'refunded'
-            ? 'Deposit amount'
-            : 'Locked deposit',
+        amountLabel: isSettled(data.escrow.state)
+          ? 'Deposit amount'
+          : 'Locked amount',
         amount: formatAda(data.escrow.depositAmount),
         facts: [
           {
             label: 'Lease deadline',
             value: formatDateTime(Number(data.escrow.deadline)),
+            hint: 'deadline',
           },
           {
             label: 'Tenant',
@@ -109,6 +117,7 @@ export default function LandlordRoute() {
           {
             label: 'Arbiter',
             value: shortAddress(DEPLOYMENT.arbiterKeyHash),
+            hint: 'arbiter',
           },
         ],
         actions: (
@@ -128,8 +137,9 @@ export default function LandlordRoute() {
         id: 'payment',
         kind: 'payment',
         title: 'Rent schedule',
-        meta: 'Schedule · append-only',
+        meta: 'Permanent receipts, oldest first',
         state: payment.inArrears ? 'In arrears' : 'Up to date',
+        stateHint: payment.inArrears ? 'inArrears' : undefined,
         tone: payment.inArrears ? 'danger' : 'ok',
         amountLabel: 'Rent per period',
         amount: formatRentAmount(payment.asset, payment.amount),
@@ -159,7 +169,7 @@ export default function LandlordRoute() {
       isSamePaymentKey(address, lease.data.payment?.landlord))
 
   const receipts = lease.data?.payment?.payments.length ?? 0
-  const disputes = leases.filter((item) => item.state === 'in dispute').length
+  const disputes = lease.data?.escrow?.state === 'in_dispute' ? 1 : 0
 
   const roleTone =
     !connected
@@ -175,24 +185,24 @@ export default function LandlordRoute() {
   const roleLabel = !connected
     ? 'Wallet not connected'
     : lease.status !== 'ready'
-      ? 'Reading the chain…'
+      ? 'Reading from Cardano…'
       : leases.length === 0
         ? 'Connected — no leases'
         : isLandlord
-          ? 'Signing as landlord'
-          : 'Read-only — not the landlord'
+          ? 'Landlord wallet connected'
+          : 'Read-only — not the landlord wallet'
 
   return (
     <div className="page">
       <PageHeader
         eyebrow="Landlord console"
         title="Leases & settlement"
-        lede={`Every escrow and every rent schedule that names you, read from ${DEPLOYMENT.network} — and the unsigned transactions that settle them.`}
+        lede="The deposit and the rent schedule that name you, read live from Cardano. Moving the deposit means collecting the signatures its rules require — this page builds the transaction and exports it for the other signer."
         aside={<RoleChip tone={roleTone}>{roleLabel}</RoleChip>}
       />
 
       {lease.status === 'loading' && (
-        <LoadingState label="Reading your leases from the chain…" />
+        <LoadingState label="Reading your leases from Cardano…" />
       )}
 
       {lease.status === 'error' && (
@@ -220,15 +230,15 @@ export default function LandlordRoute() {
 
           {connected && leases.length > 0 && !isLandlord && (
             <Notice tone="warn">
-              This wallet is not the landlord of these leases — the view is
+              This wallet is not the landlord of these leases, so the page is
               read-only for it.
             </Notice>
           )}
 
           {!connected && (
             <Notice tone="info">
-              Connect a wallet to build a settlement transaction. Reading
-              needs no key.
+              Connect a wallet to build a settlement transaction. Reading the
+              leases needs no wallet.
             </Notice>
           )}
 
@@ -237,12 +247,12 @@ export default function LandlordRoute() {
               <div className="stat">
                 <span className="stat__label">Leases</span>
                 <span className="stat__value">{leases.length}</span>
-                <span className="stat__meta">escrow + schedule</span>
+                <span className="stat__meta">deposit + rent</span>
               </div>
               <div className="stat">
                 <span className="stat__label">Receipts</span>
                 <span className="stat__value">{receipts}</span>
-                <span className="stat__meta">append-only</span>
+                <span className="stat__meta">permanent records</span>
               </div>
               <div className="stat">
                 <span className="stat__label">Disputes</span>
@@ -253,7 +263,7 @@ export default function LandlordRoute() {
                 >
                   {disputes}
                 </span>
-                <span className="stat__meta">2-of-3 quorum</span>
+                <span className="stat__meta">two signatures to settle</span>
               </div>
             </div>
           )}
@@ -261,7 +271,7 @@ export default function LandlordRoute() {
           <section className="lease-section" aria-labelledby="leases-heading">
             <div className="section-head">
               <div>
-                <p className="section-head__eyebrow">On chain</p>
+                <p className="section-head__eyebrow">On Cardano</p>
                 <h2 className="section-head__title" id="leases-heading">
                   Leases
                 </h2>
@@ -305,9 +315,14 @@ export default function LandlordRoute() {
                           <p className="lease-card__meta">{item.meta}</p>
                         </div>
                       </div>
-                      <StatusBadge tone={item.tone}>
-                        {item.state}
-                      </StatusBadge>
+                      <span className="badge-with-hint">
+                        <StatusBadge tone={item.tone}>
+                          {item.state}
+                        </StatusBadge>
+                        {item.stateHint !== undefined && (
+                          <InfoHint term={item.stateHint} align="end" />
+                        )}
+                      </span>
                     </div>
 
                     <div className="lease-card__summary">
@@ -318,7 +333,12 @@ export default function LandlordRoute() {
                       <dl className="fact-grid">
                         {item.facts.map((fact) => (
                           <div className="fact-grid__item" key={fact.label}>
-                            <dt>{fact.label}</dt>
+                            <dt>
+                              {fact.label}
+                              {fact.hint !== undefined && (
+                                <InfoHint term={fact.hint} align="start" />
+                              )}
+                            </dt>
                             <dd>{fact.value}</dd>
                           </div>
                         ))}
@@ -345,18 +365,22 @@ export default function LandlordRoute() {
                   <dd className="mono">{DEPLOYMENT.network}</dd>
                 </div>
                 <div>
-                  <dt>Escrow script</dt>
+                  <dt>
+                    Deposit contract
+                    <InfoHint term="contract" align="start" />
+                  </dt>
                   <dd>
                     <code>{DEPLOYMENT.escrow.address}</code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Escrow created in</dt>
+                  <dt>Deposit opened in</dt>
                   <dd>
                     <a
                       href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
                       target="_blank"
                       rel="noreferrer"
+                      aria-label="View the transaction that opened the deposit in Cardanoscan"
                     >
                       {DEPLOYMENT.escrow.createTxHash.slice(0, 20)}…
                       <ExternalIcon size={13} />
@@ -364,7 +388,7 @@ export default function LandlordRoute() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Payment protocol</dt>
+                  <dt>Rent schedule contract</dt>
                   <dd>
                     <code>{DEPLOYMENT.payment.address}</code>
                   </dd>
@@ -391,7 +415,7 @@ function PaymentHistoryTable({ payment }: { payment: PaymentState }) {
     return (
       <EmptyState
         title="No payments recorded yet"
-        hint="The first payment will show up here, and every later one is appended."
+        hint="The first payment will appear here. Once written, a receipt cannot be edited or removed."
         icon={<ReceiptIcon />}
       />
     )
@@ -399,7 +423,10 @@ function PaymentHistoryTable({ payment }: { payment: PaymentState }) {
   return (
     <div className="table-block">
       <div className="table-block__head">
-        <h4 className="section-head__title">Receipts</h4>
+        <div className="title-with-hint">
+          <h4 className="section-head__title">Receipts</h4>
+          <InfoHint term="appendOnly" />
+        </div>
         <span className="chip">
           {payment.payments.length}{' '}
           {payment.payments.length === 1 ? 'receipt' : 'receipts'}

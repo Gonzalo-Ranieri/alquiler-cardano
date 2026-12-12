@@ -11,6 +11,7 @@ import type {
 import Amount from '../components/Amount.tsx'
 import EmptyState from '../components/EmptyState.tsx'
 import ErrorSummary from '../components/ErrorSummary.tsx'
+import InfoHint from '../components/InfoHint.tsx'
 import LoadingState from '../components/LoadingState.tsx'
 import Notice from '../components/Notice.tsx'
 import PageHeader from '../components/PageHeader.tsx'
@@ -29,6 +30,11 @@ import { tryCreateChainConnection } from '../lib/chain.ts'
 import { createPaymentContract } from '../lib/contracts.ts'
 import { DEPLOYMENT } from '../lib/deployment.ts'
 import { describeTxError } from '../lib/errors.ts'
+import {
+  ESCROW_STATE_HINTS,
+  ESCROW_STATE_LABELS,
+  isSettled,
+} from '../lib/glossary.ts'
 import {
   formatAda,
   formatDateTime,
@@ -142,24 +148,24 @@ export default function TenantRoute() {
   const roleLabel = !connected
     ? 'Wallet not connected'
     : lease.status !== 'ready'
-      ? 'Reading the chain…'
+      ? 'Reading from Cardano…'
       : payment === undefined
-        ? 'Connected — no schedule'
+        ? 'Connected — no rent schedule'
         : isTenant
-          ? 'Signing as tenant'
-          : 'Read-only — not the tenant'
+          ? 'Tenant wallet connected'
+          : 'Read-only — not the tenant wallet'
 
   return (
     <div className="page">
       <PageHeader
         eyebrow="Tenant console"
         title="Rent & deposit"
-        lede="Pay an installment with one signature. The deposit stays under the protocol's control until the lease ends — or a dispute resolves it."
+        lede="Pay rent with one signature. The deposit is locked in a contract — not held by the landlord — and moves only when the contract's rules are met."
         aside={<RoleChip tone={roleTone}>{roleLabel}</RoleChip>}
       />
 
       {lease.status === 'loading' && (
-        <LoadingState label="Reading the lease from the chain…" />
+        <LoadingState label="Reading the lease from Cardano…" />
       )}
 
       {lease.status === 'error' && (
@@ -188,14 +194,20 @@ export default function TenantRoute() {
                     Rent schedule
                   </h2>
                   <p className="card__meta">
-                    Append-only ledger · read from {DEPLOYMENT.network}
+                    Live from Cardano · {DEPLOYMENT.network}
+                    <InfoHint term="preprod" />
                   </p>
                 </div>
               </div>
               {payment !== undefined && (
-                <StatusBadge tone={payment.inArrears ? 'danger' : 'ok'}>
-                  {payment.inArrears ? 'In arrears' : 'Up to date'}
-                </StatusBadge>
+                <span className="badge-with-hint">
+                  <StatusBadge tone={payment.inArrears ? 'danger' : 'ok'}>
+                    {payment.inArrears ? 'In arrears' : 'Up to date'}
+                  </StatusBadge>
+                  {payment.inArrears && (
+                    <InfoHint term="inArrears" align="end" />
+                  )}
+                </span>
               )}
             </div>
 
@@ -208,19 +220,19 @@ export default function TenantRoute() {
               <>
                 <div className="pay-hero">
                   <div className="pay-hero__main">
-                    <p className="label">Next installment</p>
+                    <p className="label">Next rent payment</p>
                     <Amount
                       label={formatRentAmount(payment.asset, payment.amount)}
                       size="xl"
                       className="pay-hero__amount"
                     />
                     <p className="pay-hero__period">
-                      due every {formatPeriod(payment.period)}
+                      Rent is due every {formatPeriod(payment.period)}.
                     </p>
                   </div>
                   <dl className="meta-list">
                     <div className="meta-list__item">
-                      <dt>Next due</dt>
+                      <dt>Payment due</dt>
                       <dd>{formatDateTime(payment.nextDue)}</dd>
                     </div>
                     <div className="meta-list__item">
@@ -230,7 +242,7 @@ export default function TenantRoute() {
                       </dd>
                     </div>
                     <div className="meta-list__item">
-                      <dt>Payments</dt>
+                      <dt>Receipts</dt>
                       <dd>{payment.payments.length}</dd>
                     </div>
                   </dl>
@@ -238,15 +250,15 @@ export default function TenantRoute() {
 
                 {connected && !isTenant && (
                   <Notice tone="warn">
-                    This wallet is not the tenant of this schedule. Only the
-                    tenant named on the schedule can pay it — connect the
-                    tenant wallet ({shortAddress(DEPLOYMENT.wallets.tenant)}).
+                    This wallet is not the tenant. Only the tenant named on the
+                    schedule can pay it — connect the tenant wallet{' '}
+                    {shortAddress(DEPLOYMENT.wallets.tenant)}.
                   </Notice>
                 )}
 
                 {!connected && (
                   <Notice tone="info">
-                    Connect a wallet to pay an installment.
+                    Connect a wallet to pay rent.
                   </Notice>
                 )}
 
@@ -261,8 +273,8 @@ export default function TenantRoute() {
                     <ArrowRightIcon />
                   </button>
                   <p className="fine-print">
-                    Signed in your wallet and submitted to {DEPLOYMENT.network}.
-                    One transaction, no intermediary.
+                    Your wallet signs the payment and sends it straight to
+                    Cardano. No intermediary holds the money.
                   </p>
                 </div>
 
@@ -292,7 +304,7 @@ export default function TenantRoute() {
                         >
                           {pay.txHash.slice(0, 16)}…
                         </a>
-                        . It joins the history once it is on chain.
+                        . It joins the history once Cardano confirms it.
                       </>
                     )}
                   </Notice>
@@ -300,9 +312,12 @@ export default function TenantRoute() {
 
                 <div className="table-block">
                   <div className="table-block__head">
-                    <h3 className="section-head__title" id="history-heading">
-                      Payment history
-                    </h3>
+                    <div className="title-with-hint">
+                      <h3 className="section-head__title" id="history-heading">
+                        Payment history
+                      </h3>
+                      <InfoHint term="appendOnly" />
+                    </div>
                     <span className="chip">
                       {payment.payments.length}{' '}
                       {payment.payments.length === 1 ? 'receipt' : 'receipts'}
@@ -312,7 +327,7 @@ export default function TenantRoute() {
                   {payment.payments.length === 0 ? (
                     <EmptyState
                       title="No payments recorded yet"
-                      hint="Every payment is appended here, and it can never be edited or removed."
+                      hint="The first payment will appear here. Once written, a receipt cannot be edited or removed."
                       icon={<ReceiptIcon />}
                     />
                   ) : (
@@ -357,8 +372,8 @@ export default function TenantRoute() {
                 </div>
 
                 <p className="fine-print">
-                  The history is append-only: a receipt can never be edited or
-                  removed, only added to.
+                  Every payment is added to the end of the history. Earlier
+                  receipts cannot be edited or removed.
                 </p>
               </>
             )}
@@ -378,28 +393,36 @@ export default function TenantRoute() {
                     <h2 className="card__title" id="deposit-heading">
                       Security deposit
                     </h2>
-                    <p className="card__meta">Held by a Plutus V2 script</p>
+                    <p className="card__meta">
+                      Locked by a contract, not a person
+                      <InfoHint term="contract" />
+                    </p>
                   </div>
                 </div>
                 {escrow !== undefined && (
-                  <StatusBadge tone={ESCROW_TONES[escrow.state]}>
-                    {escrow.state.replace('_', ' ')}
-                  </StatusBadge>
+                  <span className="badge-with-hint">
+                    <StatusBadge tone={ESCROW_TONES[escrow.state]}>
+                      {ESCROW_STATE_LABELS[escrow.state]}
+                    </StatusBadge>
+                    <InfoHint
+                      term={ESCROW_STATE_HINTS[escrow.state]}
+                      align="end"
+                    />
+                  </span>
                 )}
               </div>
 
               {escrow === undefined ? (
                 <EmptyState
-                  title="No deposit on chain"
-                  hint="Nobody has locked a security deposit at this escrow's address yet."
+                  title="No deposit yet"
+                  hint="No security deposit has been locked for this lease yet."
                   icon={<ShieldIcon />}
                 />
               ) : (
                 <>
                   <div className="deposit-hero">
                     <p className="label">
-                      {escrow.state === 'released' ||
-                      escrow.state === 'refunded'
+                      {isSettled(escrow.state)
                         ? 'Deposit amount'
                         : 'Locked amount'}
                     </p>
@@ -409,10 +432,9 @@ export default function TenantRoute() {
                       className="deposit-hero__amount"
                     />
                     <p className="deposit-hero__note">
-                      {escrow.state === 'released' ||
-                      escrow.state === 'refunded'
-                        ? 'Settled on chain. The protocol accepted the final signatures and the escrow is closed.'
-                        : 'Backed by the escrow script. It moves only when the protocol — and the right signatures — say so.'}
+                      {isSettled(escrow.state)
+                        ? 'Paid out and closed. The contract accepted the final signatures; nothing can move this deposit again.'
+                        : "Locked by the rental contract. It moves only when the contract's rules are met, and the rules require the right signatures."}
                     </p>
                   </div>
 
@@ -425,7 +447,7 @@ export default function TenantRoute() {
                       }
                     >
                       <span className="state-legend__dot" />
-                      Held
+                      Locked
                     </span>
                     <span
                       className={
@@ -435,24 +457,26 @@ export default function TenantRoute() {
                       }
                     >
                       <span className="state-legend__dot" />
-                      Contested
+                      In dispute
                     </span>
                     <span
                       className={
-                        escrow.state === 'released' ||
-                        escrow.state === 'refunded'
+                        isSettled(escrow.state)
                           ? 'state-legend__item is-current is-neutral'
                           : 'state-legend__item'
                       }
                     >
                       <span className="state-legend__dot" />
-                      Settled
+                      Closed
                     </span>
                   </div>
 
                   <dl className="facts facts--dense">
                     <div className="facts__item">
-                      <dt>Lease deadline</dt>
+                      <dt>
+                        Lease deadline
+                        <InfoHint term="deadline" align="start" />
+                      </dt>
                       <dd className="mono">
                         {formatDateTime(Number(escrow.deadline))}
                       </dd>
@@ -470,7 +494,10 @@ export default function TenantRoute() {
                       </dd>
                     </div>
                     <div className="facts__item">
-                      <dt>Arbiter · 2-of-3</dt>
+                      <dt>
+                        Arbiter
+                        <InfoHint term="arbiter" align="start" />
+                      </dt>
                       <dd
                         className="mono"
                         title={DEPLOYMENT.arbiterKeyHash}
@@ -480,16 +507,20 @@ export default function TenantRoute() {
                     </div>
                   </dl>
 
-                  <a
-                    className="tx-link"
-                    href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Escrow created in tx{' '}
-                    {DEPLOYMENT.escrow.createTxHash.slice(0, 12)}…
-                    <ExternalIcon size={14} />
-                  </a>
+                  <div className="tx-line">
+                    <a
+                      className="tx-link"
+                      href={`https://${DEPLOYMENT.network}.cardanoscan.io/tx/${DEPLOYMENT.escrow.createTxHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label="View the transaction that opened this escrow in Cardanoscan"
+                    >
+                      View opening transaction{' '}
+                      {DEPLOYMENT.escrow.createTxHash.slice(0, 12)}…
+                      <ExternalIcon size={14} />
+                    </a>
+                    <InfoHint term="transaction" />
+                  </div>
                 </>
               )}
             </section>
@@ -500,7 +531,10 @@ export default function TenantRoute() {
                   <h2 className="card__title" id="paths-heading">
                     Settlement paths
                   </h2>
-                  <p className="card__meta">Who can move the deposit</p>
+                  <p className="card__meta">
+                    If disputed, any two of these three decide
+                    <InfoHint term="quorum" />
+                  </p>
                 </div>
               </div>
               <ul className="path-list">
@@ -511,7 +545,7 @@ export default function TenantRoute() {
                   <div>
                     <h3 className="path__title">Release to the landlord</h3>
                     <p className="path__text">
-                      Both parties sign once the lease is over.
+                      Both the tenant and the landlord sign.
                     </p>
                   </div>
                 </li>
@@ -522,7 +556,8 @@ export default function TenantRoute() {
                   <div>
                     <h3 className="path__title">Refund to the tenant</h3>
                     <p className="path__text">
-                      Both parties sign, or the deadline passes.
+                      Both sign before the deadline; after it, the tenant can
+                      take the deposit back alone.
                     </p>
                   </div>
                 </li>
@@ -531,9 +566,10 @@ export default function TenantRoute() {
                     <FlagIcon />
                   </span>
                   <div>
-                    <h3 className="path__title">Dispute</h3>
+                    <h3 className="path__title">Open a dispute</h3>
                     <p className="path__text">
-                      The arbiter breaks the tie with one signature.
+                      Either party can do this alone. The deposit stays locked;
+                      the arbiter helps decide where it goes.
                     </p>
                   </div>
                 </li>

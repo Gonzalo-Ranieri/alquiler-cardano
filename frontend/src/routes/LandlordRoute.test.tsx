@@ -127,7 +127,7 @@ describe('LandlordRoute', () => {
     expect(await screen.findByText('Security deposit')).toBeTruthy()
     expect(await screen.findByText('Rent schedule')).toBeTruthy()
     // The escrow is in dispute, the rent is up to date — both spelled out.
-    expect(await screen.findByText('in dispute')).toBeTruthy()
+    expect(await screen.findByText('In dispute')).toBeTruthy()
     expect(await screen.findByText('Up to date')).toBeTruthy()
     // The amount is split into a value and a unit for typography, so match
     // the element's full text rather than its direct text nodes.
@@ -179,7 +179,7 @@ describe('LandlordRoute', () => {
     ).toBeTruthy()
   })
 
-  it('builds the transaction an action needs and exports it unsigned', async () => {
+  it('builds the transaction an action needs and exports it to co-sign', async () => {
     mocks.escrowContract.readEscrowState.mockResolvedValueOnce({
       ...mocks.escrowState,
       state: 'active',
@@ -197,6 +197,8 @@ describe('LandlordRoute', () => {
     expect(mocks.built.sign).toHaveBeenCalled()
     // The CBOR the other party signs, and who still has to sign it.
     expect(await screen.findByText('deadbeef')).toBeTruthy()
-    expect(screen.getByText(/the tenant/)).toBeTruthy()
+    expect(
+      screen.getByText('the tenant', { selector: '.signer-chip' }),
+    ).toBeTruthy()
   })
 })
