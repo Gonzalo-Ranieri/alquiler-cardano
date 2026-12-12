@@ -443,13 +443,46 @@ export class DepositEscrowContract {
    * Read the escrow's current state from chain: its decoded datum and the
    * UTxO that carries it, or `undefined` when there is no escrow.
    *
+   * `deposit_escrow` is unparameterised apart from the arbiter (see
+   * `spec/escrow.md`, "Known limitation"), so every lease under one
+   * deployment shares this script address. With no `filter`, this returns
+   * the first datum-carrying UTxO found — correct only while a single lease
+   * exists. Pass `filter.tenant` and/or `filter.landlord` (the parties *this*
+   * caller knows it's looking for) to pick the matching escrow out of
+   * several, and to fail loudly — rather than silently return the wrong
+   * tenant's deposit — if more than one UTxO matches that filter, which
+   * would mean two leases share identical parties.
+   *
    * This is the interface the dashboards (D1.1, D2.2) consume.
    */
-  readEscrowState = async (): Promise<EscrowStateView | undefined> => {
+  readEscrowState = async (filter?: {
+    tenant?: string;
+    landlord?: string;
+  }): Promise<EscrowStateView | undefined> => {
     const utxos = await this.provider.fetchAddressUTxOs(this.scriptAddress);
-    const utxo = utxos.find((candidate) => candidate.output.plutusData !== undefined);
-    if (utxo === undefined) return undefined;
-    return { ...this.decodeDatum(utxo), utxo };
+    const candidates = utxos.filter((candidate) => candidate.output.plutusData !== undefined);
+    if (filter === undefined) {
+      const utxo = candidates[0];
+      if (utxo === undefined) return undefined;
+      return { ...this.decodeDatum(utxo), utxo };
+    }
+    const matches = candidates
+      .map((utxo) => ({ utxo, datum: this.decodeDatum(utxo) }))
+      .filter(
+        ({ datum }) =>
+          (filter.tenant === undefined || datum.tenant === filter.tenant) &&
+          (filter.landlord === undefined || datum.landlord === filter.landlord),
+      );
+    if (matches.length > 1) {
+      throw new Error(
+        `readEscrowState: ${matches.length} escrows under this deployment match the given filter ` +
+          `(tenant=${filter.tenant ?? "any"}, landlord=${filter.landlord ?? "any"}) — the filter needs ` +
+          "to be more specific, or two leases genuinely share identical parties.",
+      );
+    }
+    const match = matches[0];
+    if (match === undefined) return undefined;
+    return { ...match.datum, utxo: match.utxo };
   };
 
   /**
