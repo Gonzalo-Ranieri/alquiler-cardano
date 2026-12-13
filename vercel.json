@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo 'dependencies are installed by buildCommand, per workspace'",
+  "buildCommand": "mkdir -p blueprint && cp deploy/plutus.json blueprint/plutus.json && npm ci --prefix off-chain && npm run build --prefix off-chain && npm ci --prefix frontend && npm run build --prefix frontend",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}
