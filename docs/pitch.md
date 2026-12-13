@@ -327,7 +327,7 @@ between the on-chain and off-chain sides.
 | Frontend tests | **4 suites / 20 tests** (Vitest) | `just test-frontend` |
 | Blueprint | **10 compiled validators** (5 scripts × main + fallback branch) | `blueprint/plutus.json`, CIP-57 |
 | Devnet round-trip | create schedule → register payment → flag arrears; and deposit → dispute → 2-of-3 resolution | Yaci DevKit, live chain |
-| Preprod deployment | **Partial** — `createDeposit` (B1) and `createSchedule` (B2 mint) are on preprod; the script addresses, policy IDs and those tx hashes are in the README. The B2 spend and the B3 dispute transactions are still to be submitted | see §9 |
+| Preprod deployment | **Done** — all four validators (`deposit_escrow` B1, `payment_schedule` B2 mint, `payment` B2 spend, `deposit_escrow` B3 dispute) have a confirmed preprod transaction; script addresses, policy IDs and every tx hash are in the README | see §9 |
 
 **Note on the 3-versus-2 honesty point.** This note was written when the third
 validator — the 2-of-3 dispute multisig — was specified but not yet merged. It
@@ -415,16 +415,16 @@ Stated plainly, because a technical jury will check.
   live devnet round-trip; a CIP-57 blueprint with 10 compiled validators.
 - Specification in `spec/` (`escrow.md`, `payment.md`, `dispute.md`,
   `giftcard.md`) that moves with the code.
-- **Preprod deployment, partially.** The `createDeposit` (B1) and
-  `createSchedule` (B2 mint) transactions are on preprod, and the script
-  addresses, policy IDs and those tx hashes are in the README.
+- **Preprod deployment — all four validators.** `createDeposit` (B1),
+  `createSchedule` (B2 mint), `registerPayment` (B2 spend) and the
+  `startDispute` → `resolveDispute` pair (B3) all have a confirmed preprod
+  transaction; the script addresses, policy IDs and every tx hash are in the
+  README. The B2 spend and the B3 dispute ran against a second, independent
+  lease under the same deployment (same script address — the landlord is a
+  datum field, not a validator parameter), since the original lease's
+  landlord and arbiter signing keys were never recovered.
 
 **In flight, not yet in this commit**
-- **The two remaining preprod transactions.** The rule is at least one real
-  transaction per validator, and two are still missing: the B2 **spend**
-  (`registerPayment`) and the B3 **dispute** (`startDispute` → `resolveDispute`
-  with two signatures). Both need the demo wallets' signing key, which is not
-  in the repository.
 - **Lease creation in the UI.** The console reads and acts on the deployed
   escrow and schedule; it does not yet have a form that calls `createDeposit`
   or `createSchedule`. Those builders exist and are tested — the demo
