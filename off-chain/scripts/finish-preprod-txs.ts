@@ -80,6 +80,31 @@ function words(mnemonic: string | undefined): string[] {
   return trimmed.split(/\s+/);
 }
 
+/**
+ * `readEscrowState`'s address-UTxO query can lag behind the chain in either
+ * direction: too fresh (the just-created escrow isn't visible yet — "escrow
+ * vanished right after creation") or too stale (the pre-dispute "active" UTxO
+ * is still what's cached right after `startDispute` lands, even though
+ * `waitForInclusion` — a *tx-hash* query — already confirmed it). Building
+ * `resolveDispute` off a stale read spends an already-consumed UTxO, which
+ * the ledger rejects outright (BadInputsUTxO / NoCollateralInputs /
+ * ValueNotConservedUTxO — this is not a validator or signing problem).
+ * Poll until the state we actually expect shows up, rather than trusting the
+ * very next read.
+ */
+async function waitForEscrowState(
+  escrow: DepositEscrowContract,
+  filter: { tenant: string; landlord: string },
+  expected: string,
+): Promise<Awaited<ReturnType<DepositEscrowContract["readEscrowState"]>>> {
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const state = await escrow.readEscrowState(filter);
+    if (state !== undefined && state.state === expected) return state;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
+  throw new Error(`timed out waiting for the escrow to show state "${expected}"`);
+}
+
 async function waitForInclusion(provider: KoiosProvider | BlockfrostProvider, txHash: string): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -148,8 +173,7 @@ async function runB3(
     await deposit.submit();
     console.log("  submitted; waiting for inclusion");
     await waitForInclusion(provider, deposit.txHash);
-    state = await escrow.readEscrowState(selfFilter);
-    if (state === undefined) throw new Error("escrow vanished right after creation");
+    state = await waitForEscrowState(escrow, selfFilter, "active");
   } else {
     console.log(`B1 escrow already exists for this tenant/landlord pair: ${state.utxo.input.txHash}`);
   }
@@ -165,8 +189,8 @@ async function runB3(
     await dispute.submit();
     console.log("  submitted; waiting for inclusion");
     await waitForInclusion(provider, dispute.txHash);
-    state = await escrow.readEscrowState(selfFilter);
-    if (state === undefined) throw new Error("escrow vanished after the dispute was opened");
+    console.log("  waiting for the escrow's address-UTxO read to catch up to \"in_dispute\"...");
+    state = await waitForEscrowState(escrow, selfFilter, "in_dispute");
   } else {
     console.log(`escrow is already "${state.state}"`);
   }
