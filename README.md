@@ -78,6 +78,8 @@ Each ticket is developed on its own branch and only merges into `staging` once t
 
 When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to Demeter's Blockfrost-compatible API (needs `DEMETER_API_KEY`). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
+**Why the root `.env` is committed.** This repo tracks `.env` at the root — normally a signal to look twice. Here it is intentional and holds no secret: every value in it (`CARDANO_NETWORK`, `INDEXER_URL`, `OGMIOS_URL`, …) ships blank, and it is the connection seam described above — a stable, predictable place for a locally provisioned devnet to write non-secret endpoint URLs, read by whichever component needs them, never hand-edited. The actual secrets (`DEMETER_API_KEY`, `MNEMONIC`) live in `off-chain/.env.local` and `frontend/.env.local`, both gitignored and never committed.
+
 ## On-chain: Aiken
 
 The `on-chain/` directory contains the smart contract logic written in Aiken.
@@ -283,6 +285,15 @@ which is not in this repo; see
 [`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md) for the exact
 block, for the transactions that are already built and waiting for a
 signature, and for the provider path that works without an API key.
+
+The two missing transactions do **not** depend on recovering that key: the
+contract supports a second, independent lease under the same deployment, and
+[`docs/plan-b-fresh-lease.md`](docs/plan-b-fresh-lease.md) documents the
+verified path — generate two wallets, fund the tenant from the faucet, and run
+`off-chain/scripts/run-fresh-preprod-lease.ts` once to cover all four
+validators (`createDeposit` → `createSchedule` → `registerPayment` →
+`startDispute` → `resolveDispute`). The script and the filtered escrow reader
+it depends on are in this commit and covered by tests.
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
 built blueprint and the arbiter key hash above (`applyParamsToScript`, the
