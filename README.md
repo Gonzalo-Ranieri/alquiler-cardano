@@ -286,6 +286,15 @@ which is not in this repo; see
 block, for the transactions that are already built and waiting for a
 signature, and for the provider path that works without an API key.
 
+The two missing transactions do **not** depend on recovering that key: the
+contract supports a second, independent lease under the same deployment, and
+[`docs/plan-b-fresh-lease.md`](docs/plan-b-fresh-lease.md) documents the
+verified path — generate two wallets, fund the tenant from the faucet, and run
+`off-chain/scripts/run-fresh-preprod-lease.ts` once to cover all four
+validators (`createDeposit` → `createSchedule` → `registerPayment` →
+`startDispute` → `resolveDispute`). The script and the filtered escrow reader
+it depends on are in this commit and covered by tests.
+
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
 built blueprint and the arbiter key hash above (`applyParamsToScript`, the
 same call `DepositEscrowContract` makes internally) — no provider or network
