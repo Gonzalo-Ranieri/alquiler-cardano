@@ -226,6 +226,65 @@ describe("escrow state reader", () => {
     });
     expect(await contract.readEscrowState()).toBeUndefined();
   });
+
+  // Two leases sharing one script address (spec/escrow.md, "Known
+  // limitation") — the scenario the {tenant, landlord} filter exists for.
+  const TENANT2 = core.serializeAddress({ pubKeyHash: "55".repeat(28) }, 0);
+  const LANDLORD2 = core.serializeAddress({ pubKeyHash: "66".repeat(28) }, 0);
+
+  function utxoFor(txHash: string, tenant: string, landlordAddress: string): UTxO {
+    return {
+      input: { txHash, outputIndex: 0 },
+      output: {
+        address: offlineContract().scriptAddress,
+        amount: [{ unit: "lovelace", quantity: PARAMS.amountLovelace.toString() }],
+        plutusData: serializeData(buildInitialDatum({ ...PARAMS, landlordAddress }, tenant)),
+      },
+    };
+  }
+
+  function contractOver(utxos: UTxO[]): DepositEscrowContract {
+    return new DepositEscrowContract({
+      provider: { fetchAddressUTxOs: async () => utxos } as never,
+      wallet: undefined as never,
+      network: "preview",
+      arbiterKeyHash: ARBITER_KEY_HASH,
+    });
+  }
+
+  it("with no filter, returns the first datum-carrying UTxO (pre-existing, single-lease behaviour)", async () => {
+    const first = utxoFor("aa".repeat(32), TENANT, LANDLORD);
+    const second = utxoFor("bb".repeat(32), TENANT2, LANDLORD2);
+    const state = await contractOver([first, second]).readEscrowState();
+    expect(state?.utxo.input.txHash).toBe(first.input.txHash);
+  });
+
+  it("with a filter, picks the matching escrow out of several at the same address", async () => {
+    const mine = utxoFor("aa".repeat(32), TENANT, LANDLORD);
+    const someoneElses = utxoFor("bb".repeat(32), TENANT2, LANDLORD2);
+    const state = await contractOver([someoneElses, mine]).readEscrowState({
+      tenant: TENANT,
+      landlord: LANDLORD,
+    });
+    expect(state?.utxo.input.txHash).toBe(mine.input.txHash);
+  });
+
+  it("with a filter, returns undefined when no escrow matches", async () => {
+    const someoneElses = utxoFor("bb".repeat(32), TENANT2, LANDLORD2);
+    const state = await contractOver([someoneElses]).readEscrowState({
+      tenant: TENANT,
+      landlord: LANDLORD,
+    });
+    expect(state).toBeUndefined();
+  });
+
+  it("throws rather than guess when two escrows match the same filter", async () => {
+    const first = utxoFor("aa".repeat(32), TENANT, LANDLORD);
+    const duplicate = utxoFor("cc".repeat(32), TENANT, LANDLORD);
+    await expect(
+      contractOver([first, duplicate]).readEscrowState({ tenant: TENANT, landlord: LANDLORD }),
+    ).rejects.toThrow(/2 escrows/);
+  });
 });
 
 describe("startDispute", () => {
