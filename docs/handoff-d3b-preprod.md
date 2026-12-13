@@ -1,5 +1,10 @@
 # D3b — preprod evidence, and the two transactions that are still missing
 
+> **Update (2026-12-13):** the tenant mnemonic was recovered, and the run that
+> closes both transactions is `off-chain/scripts/finish-preprod-txs.ts`. For the
+> current state read [`status.md`](status.md); this document is the record of
+> the lane that produced the evidence above and the block below.
+
 **Date:** 2026-12-11
 **Branch:** `feat/d3a-preprod-txs` (forked from `staging` @ `62ec0bd`)
 **For:** Juan

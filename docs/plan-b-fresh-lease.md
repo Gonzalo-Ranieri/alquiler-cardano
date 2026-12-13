@@ -1,5 +1,12 @@
 # Plan B: a fresh lease, if the tenant mnemonic doesn't turn up
 
+> **Not the path in use (2026-12-13).** The tenant mnemonic was recovered, so the
+> run that closes the two missing transactions is
+> `off-chain/scripts/finish-preprod-txs.ts` — it reuses the funded tenant and
+> creates a new *escrow* rather than a whole new lease. This document is kept as
+> the fallback for a deployment with no usable key at all. Current state:
+> [`status.md`](status.md).
+
 Context: `registerPayment` (B2 spend) and the B3 dispute path are still
 missing a real preprod transaction, both blocked on the mnemonic of
 `addr_test1qqqj4087…` (the current deployment's tenant — see
