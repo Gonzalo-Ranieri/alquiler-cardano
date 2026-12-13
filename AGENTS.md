@@ -200,15 +200,24 @@ because they made the gate red for reasons that had nothing to do with the code:
 
 ### Phase 4 status — for whoever picks this up
 
+`docs/status.md` is the single source of truth for what is shipped, what is
+verified, and what is still open. Read it before this section.
+
 - **The screens are done** (`/tenant`, `/landlord`, `/`): pay from the browser,
   append-only receipt history, deposit state, lease index, and the escrow
   actions as build & export.
+- **The frontend deploys as a static site.** `vercel.json` at the repo root
+  builds both packages in order and rewrites the SPA routes;
+  `docs/deploy-vercel.md` documents it. No backend: reads go to the provider
+  from the browser, signatures come from the user's wallet.
 - **Preprod is partially done.** `createDeposit` (B1) and `createSchedule`
   (B2, mint) are on chain. The `registerPayment` (B2, spend) and the
-  `startDispute` → `resolveDispute` pair (B3) are **not**, and the block is one
-  mnemonic, not a decision: see `docs/gonza-read.md` §3.
-- **`master` has not been promoted.** It is still the initial scaffold, and it
-  is the commit the judges read.
+  `startDispute` → `resolveDispute` pair (B3) are **not**. The tenant mnemonic
+  was recovered; `off-chain/scripts/finish-preprod-txs.ts` is the run that
+  closes both, and it needs a human with that key — see `docs/status.md`,
+  *Still open*.
+- **`master` is promoted and is the judged commit.** It tracks `staging`
+  content-for-content; promote again after any change that lands there.
 
 ### Already decided — do not re-open
 

@@ -17,8 +17,12 @@ what is still blocked. The deeper documents are linked at the bottom.
 | 3 — dispute + integration | B3, C3 | done, on `staging` |
 | 4 — frontend + preprod | D1.1, D1.2, D2.1, D2.2, D3a, D3b | **screens done; preprod partially done** |
 
-`master` is still the initial scaffold. **Promoting `staging` to `master` is the
-one step nobody has taken yet**, and it needs Juan's explicit go-ahead.
+> **Update (2026-12-13):** `master` is promoted and is the judged commit. This
+> document is kept as the record of the handoff; for the current state read
+> [`status.md`](status.md).
+
+`master` was still the initial scaffold when this was written. It is not any
+more: it tracks `staging` content-for-content.
 
 ---
 
