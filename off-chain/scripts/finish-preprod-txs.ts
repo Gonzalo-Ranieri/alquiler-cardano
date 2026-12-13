@@ -38,9 +38,10 @@
 //   ARBITER_KEY_HASH   defaults to the deployed one — never change it, the
 //                      escrow's address depends on it
 //   DEPOSIT_LOVELACE   defaults to 5_000_000 (5 ADA) for the new escrow
-import { KoiosProvider, MeshWallet } from "@meshsdk/core";
+import { BlockfrostProvider, KoiosProvider, MeshWallet } from "@meshsdk/core";
 
 import { DepositEscrowContract } from "../src/escrow.js";
+import { createProvider } from "../src/node.js";
 import { PaymentContract } from "../src/payment.js";
 
 const ARBITER_KEY_HASH =
@@ -50,6 +51,27 @@ const DEPOSIT_LOVELACE = BigInt(process.env.DEPOSIT_LOVELACE ?? 5_000_000);
 
 const submit = process.argv.includes("--submit");
 
+/**
+ * Koios needs no API key at all, so it's the default — but its submit
+ * endpoint can have its own outages independent of the chain itself (seen on
+ * 2026-12-13: `TxCmdTxSubmitConnectionError`, Koios's own backend failing to
+ * reach its node — nothing to do with the transaction). Set DEMETER_API_KEY
+ * to route through Demeter's Blockfrost-compatible API instead, as a
+ * different backend entirely.
+ */
+function makeProvider(): KoiosProvider | BlockfrostProvider {
+  const demeterKey = process.env.DEMETER_API_KEY;
+  if (demeterKey === undefined || demeterKey.trim() === "") {
+    return new KoiosProvider("preprod");
+  }
+  console.log("(using Demeter instead of Koios — DEMETER_API_KEY is set)");
+  return createProvider({
+    kind: "blockfrost",
+    url: "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+    apiKey: demeterKey,
+  }) as BlockfrostProvider;
+}
+
 function words(mnemonic: string | undefined): string[] {
   const trimmed = (mnemonic ?? "").trim();
   if (trimmed === "") {
@@ -58,7 +80,7 @@ function words(mnemonic: string | undefined): string[] {
   return trimmed.split(/\s+/);
 }
 
-async function waitForInclusion(provider: KoiosProvider, txHash: string): Promise<void> {
+async function waitForInclusion(provider: KoiosProvider | BlockfrostProvider, txHash: string): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
       const utxos = await provider.fetchUTxOs(txHash);
@@ -73,7 +95,7 @@ async function waitForInclusion(provider: KoiosProvider, txHash: string): Promis
 
 /** B2: register a payment against the existing, already-deployed schedule. */
 async function runB2(
-  provider: KoiosProvider,
+  provider: KoiosProvider | BlockfrostProvider,
   payment: PaymentContract,
   tenantWallet: MeshWallet,
 ): Promise<void> {
@@ -100,7 +122,7 @@ async function runB2(
 
 /** B1 + B3: a new escrow, disputed and resolved by tenant + fresh landlord. */
 async function runB3(
-  provider: KoiosProvider,
+  provider: KoiosProvider | BlockfrostProvider,
   escrow: DepositEscrowContract,
   tenantWallet: MeshWallet,
   landlordWallet: MeshWallet,
@@ -171,7 +193,7 @@ async function runB3(
 }
 
 async function main(): Promise<void> {
-  const provider = new KoiosProvider("preprod");
+  const provider = makeProvider();
 
   const tenantWallet = new MeshWallet({
     networkId: 0,
