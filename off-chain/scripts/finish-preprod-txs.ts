@@ -209,18 +209,41 @@ async function main(): Promise<void> {
   try {
     await runB2(provider, payment, tenantWallet);
   } catch (error) {
-    console.error("B2 FAILED:", (error as Error).message);
+    reportFailure("B2", error);
   }
 
   console.log("");
   try {
     await runB3(provider, escrow, tenantWallet, landlordWallet, tenantAddress, landlordAddress);
   } catch (error) {
-    console.error("B3 FAILED:", (error as Error).message);
+    reportFailure("B3", error);
+  }
+}
+
+/**
+ * MeshJS/Koios wrap a submission failure in a short, generic message. Print
+ * every own-enumerable field of the error (and its cause chain, if any) so
+ * the actual ledger-rule rejection — not just "the ledger refused it" — is
+ * visible when something fails on real preprod rather than the local
+ * offline evaluator.
+ */
+function reportFailure(label: string, error: unknown): void {
+  console.error(`${label} FAILED:`, (error as Error)?.message ?? error);
+  try {
+    console.error(
+      `${label} full error:`,
+      JSON.stringify(error, Object.getOwnPropertyNames(error as object), 2),
+    );
+  } catch {
+    console.error(`${label} full error (raw):`, error);
+  }
+  const cause = (error as { cause?: unknown })?.cause;
+  if (cause !== undefined) {
+    console.error(`${label} cause:`, cause);
   }
 }
 
 main().catch((error) => {
-  console.error("FAILED:", (error as Error).message);
+  reportFailure("run", error);
   process.exit(1);
 });
