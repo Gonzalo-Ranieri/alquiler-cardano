@@ -323,8 +323,8 @@ between the on-chain and off-chain sides.
 | Check | Result | How |
 |---|---|---|
 | Aiken unit checks | **109 checks, 0 errors, 0 warnings** | `just test-on-chain` — 51 `deposit_escrow`, 40 `payment`, 13 `escrow` types, 5 `giftcard` |
-| Off-chain tests | **51 tests across 9 files** (unit + devnet integration) | `just test-off-chain` / devnet suite |
-| Frontend tests | **4 suites / 20 tests** (Vitest) | `just test-frontend` |
+| Off-chain tests | **55 tests across 9 files** (unit + devnet integration) | `just test-off-chain` / devnet suite |
+| Frontend tests | **4 suites / 29 tests** (Vitest) | `just test-frontend` |
 | Blueprint | **10 compiled validators** (5 scripts × main + fallback branch) | `blueprint/plutus.json`, CIP-57 |
 | Devnet round-trip | create schedule → register payment → flag arrears; and deposit → dispute → 2-of-3 resolution | Yaci DevKit, live chain |
 | Preprod deployment | **Done** — all four validators (`deposit_escrow` B1, `payment_schedule` B2 mint, `payment` B2 spend, `deposit_escrow` B3 dispute) have a confirmed preprod transaction; script addresses, policy IDs and every tx hash are in the README | see §9 |
@@ -369,7 +369,7 @@ cost model).
 | 1 | **Title / one line** | 0:00–1:00 | "RentChain — rental escrow and periodic payments on Cardano." Team name, repo link. | The name and the category: payments & escrow applied to a real-world asset (RWA). |
 | 2 | **The problem** | 1:00–4:00 | The three flows of money and what breaks in each. Side-by-side: today's flow (agency holds the deposit, WhatsApp holds the history) vs. the same flow through a script. | The deposit is *someone else's money in someone's hands*; the history is *an opinion, not a fact*. Land on the missing artefact: a verifiable payment history. |
 | 3 | **The solution** | 4:00–8:00 | Live demo of the three validators in sequence: create schedule → lock deposit → register payment → read state → flag arrears. Use the diagram from §6. | Show the **immutable receipt** and the **append-only history** on screen. The money moves by rule, not by trust. |
-| 4 | **The architecture** | 8:00–10:30 | Aiken on-chain / MeshJS off-chain / Yaci devnet; the CIP-57 blueprint and `.env` as the *only* two couplings; 109 Aiken checks + 51 off-chain tests, `just build && just test` green. | The interface contract: components never import each other, they meet at the blueprint and at `.env`. Composable, standalone, replaceable. |
+| 4 | **The architecture** | 8:00–10:30 | Aiken on-chain / MeshJS off-chain / Yaci devnet; the CIP-57 blueprint and `.env` as the *only* two couplings; 109 Aiken checks + 55 off-chain tests, `just build && just test` green. | The interface contract: components never import each other, they meet at the blueprint and at `.env`. Composable, standalone, replaceable. |
 | 5 | **Business model** | 10:30–14:00 | Who pays (the landlord) and why: 1–2% of rent vs. the 4.15% CABA legal cap and 3–10% administration; the unit economics table from §3; the USD 0.03 cost per collection; the bottom-up table, flagged as illustration. | "We are 2.6× cheaper than the agency **and** we produce the receipt the agency cannot." Say plainly that there are no users yet and the price band is unvalidated. |
 | 6 | **Why now** | 14:00–16:30 | The measured cost argument (0.24 ADA ≈ USD 0.03 = 0.004% of rent); the brief's category gap (7 of 8 starting points are crypto-native, RWA is absent); the fee determinism; the dated regulatory wedge (CABA 4.15%, DNU 70/2023). | The gap is real and it is measured, not asserted. |
 | 7 | **Risks, moat, ask** | 16:30–20:00 | The risk table condensed to the three that matter (no damage oracle → 2-of-3; volatile-asset price risk; legal scope). The moat: the integration surface and the history as a credit/insurance primitive. The ask: preprod deployment + addresses, a frontend on preprod, and a landlord pilot. | Honesty as the closing argument: "we know exactly what this protocol does not do, and that is why you can trust what it does do." |
@@ -411,7 +411,7 @@ Stated plainly, because a technical jury will check.
 - Off-chain `PaymentContract` (`createSchedule`, `registerPayment`,
   `checkArrears`, `readState`) and `DepositEscrowContract` (`createDeposit`,
   `release`, `refund`, `startDispute`, `resolveDispute`).
-- 109 Aiken checks + 51 off-chain tests across 9 files + the frontend suite; a
+- 109 Aiken checks + 55 off-chain tests across 9 files + the frontend suite; a
   live devnet round-trip; a CIP-57 blueprint with 10 compiled validators.
 - Specification in `spec/` (`escrow.md`, `payment.md`, `dispute.md`,
   `giftcard.md`) that moves with the code.
@@ -461,6 +461,6 @@ the Business Phase goes.
 | Hackathon brief categories | 8 starting points; "Payments and escrow"; RWA & tokenization absent | Cardano DevX Hackathon brief | 2026-12 |
 | Submission rules | pitch as PDF in the final commit, or uploaded to the repository by 2026-12-15 18:00 UTC; preprod deployment with script addresses and policy IDs in the README | Official Rules, §4 (Entry) | last updated 2026-12-08 |
 
-Internal figures — 109 Aiken checks, 51 off-chain tests across 9 files, 10
+Internal figures — 109 Aiken checks, 55 off-chain tests across 9 files, 10
 compiled validators, worst-case execution units (630,628 memory / 210,702,737
 steps) — were measured in this repository with `just test` and `aiken test`.
