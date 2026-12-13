@@ -210,12 +210,14 @@ verified, and what is still open. Read it before this section.
   builds both packages in order and rewrites the SPA routes;
   `docs/deploy-vercel.md` documents it. No backend: reads go to the provider
   from the browser, signatures come from the user's wallet.
-- **Preprod is partially done.** `createDeposit` (B1) and `createSchedule`
-  (B2, mint) are on chain. The `registerPayment` (B2, spend) and the
-  `startDispute` → `resolveDispute` pair (B3) are **not**. The tenant mnemonic
-  was recovered; `off-chain/scripts/finish-preprod-txs.ts` is the run that
-  closes both, and it needs a human with that key — see `docs/status.md`,
-  *Still open*.
+- **Preprod is done — all four validators.** `createDeposit` (B1) and
+  `createSchedule` (B2, mint) are on chain from the first lease;
+  `registerPayment` (B2, spend) and the `startDispute` → `resolveDispute`
+  pair (B3) are on chain too, via a second lease under the same deployment
+  (recovered tenant + a freshly generated landlord — the original landlord
+  and arbiter mnemonics were never recovered). `off-chain/scripts/finish-preprod-txs.ts`
+  is the run that produced them — see `docs/status.md`, §4, for the full
+  story and every hash.
 - **`master` is promoted and is the judged commit.** It tracks `staging`
   content-for-content; promote again after any change that lands there.
 

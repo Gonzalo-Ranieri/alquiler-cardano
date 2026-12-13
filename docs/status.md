@@ -16,7 +16,7 @@ other one is stale.
 | 1 — on-chain validators | B1.1–B1.3 (deposit escrow), B2.1–B2.3 (periodic payments) | **done** |
 | 2 — off-chain builders | C1.1–C1.3, C2.1–C2.3 | **done** |
 | 3 — dispute + integration | B3 (two-of-three dispute), C3 (combined lease on a devnet) | **done** |
-| 4 — frontend + preprod | D1.1, D1.2, D2.1, D2.2 (screens) · D3a, D3b (preprod) | **screens done; preprod partial** |
+| 4 — frontend + preprod | D1.1, D1.2, D2.1, D2.2 (screens) · D3a, D3b (preprod) | **done** |
 | 5 — pitch | E1a (narrative), E1b (PDF) | **done** |
 
 Four validators are implemented, tested and reviewed:
@@ -56,10 +56,11 @@ is **not** the evidence. The evidence is the full `just test` output.
 
 | Validator | Script hash / policy id | Address | Preprod tx |
 |---|---|---|---|
-| `deposit_escrow` (B1) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `createDeposit` `20aa84d6…` ✅ |
+| `deposit_escrow` (B1, first lease) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `createDeposit` `20aa84d6…` ✅ |
 | `payment_schedule` (B2 mint) | `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `createSchedule` `aaf78bf9…` ✅ |
-| `payment` (B2 spend) | same policy id | same address | **missing** |
-| `deposit_escrow` (B3 dispute) | same script hash | same address | **missing** |
+| `payment` (B2 spend) | same policy id | same address | `registerPayment` `5477b12a…` ✅ |
+| `deposit_escrow` (B1, second lease — recovered tenant + new landlord) | same script hash | same address | `createDeposit` `5e334f52…` ✅ |
+| `deposit_escrow` (B3 dispute, second lease) | same script hash | same address | `startDispute` `df9f40e4…` → `resolveDispute` `08fb2399…` ✅ |
 
 Full hashes, explorer links and the deployment constants are in the README’s
 [Preprod deployment](../README.md#preprod-deployment-d3ad3b) section. The
@@ -69,43 +70,40 @@ recomputed with the snippet in that section.
 
 ---
 
-## 4. Still open — the only thing missing
+## 4. Validator coverage — done
 
-**Two preprod transactions.** The hackathon rule is at least one real
-transaction per validator; we have two of four.
+**All four preprod transactions are confirmed.** The hackathon rule is at
+least one real transaction per validator; we have four of four.
 
-| Missing | Covers |
-|---|---|
-| `registerPayment` | `payment` (B2 spend) |
-| `startDispute` → `resolveDispute` | `deposit_escrow`’s dispute path (B3) |
+The tenant mnemonic (held out of band, previously the only blocker) was
+recovered — confirmed by deriving its address and payment key hash and
+matching them against the already-funded wallet named in §3. That closed
+`registerPayment` directly against the deployed schedule. The dispute path
+needs a *second* signer, though, and neither the original escrow's landlord
+nor its arbiter mnemonic was ever recovered, so it was closed with a **second,
+independent lease** at the same script address instead (the landlord is a
+datum field, not a validator parameter): the recovered tenant plus a freshly
+generated landlord, `startDispute` then `resolveDispute` signed by that pair
+alone (no arbiter needed).
 
-**Nothing is missing in the code.** The run that produces both is
-`off-chain/scripts/finish-preprod-txs.ts`, and the block is mechanical: it needs
-the recovered tenant mnemonic, which is held out of band. No faucet, no new
-funds — the tenant wallet already holds the test ADA.
+The run that produced all of this is
+`off-chain/scripts/finish-preprod-txs.ts` (already executed and on `master`):
+it runs `registerPayment` first and independently of the dispute path, so a
+failure in the latter could never leave the former undone, and every escrow
+read goes through `readEscrowState`'s `{ tenant, landlord }` filter so the new
+escrow is never confused with the first one at the shared address. Two of its
+submissions hit a transient Koios outage on the submit endpoint
+(`TxCmdTxSubmitConnectionError`, external to this project) and were retried
+through Demeter's Blockfrost-compatible API instead (`DEMETER_API_KEY`,
+`makeProvider()` in the script); one `resolveDispute` build also had to wait
+on `readEscrowState`'s address-based read catching up with a UTxO that a
+tx-hash-based read had already confirmed — fixed with the script's
+`waitForEscrowState` poll.
 
-```bash
-cd off-chain
-node scripts/gen-wallet.mjs landlord        # a fresh landlord; needs no funds
-MNEMONIC_TENANT="…" MNEMONIC_LANDLORD="…" npx tsx scripts/finish-preprod-txs.ts
-# review the printed transactions, then:
-MNEMONIC_TENANT="…" MNEMONIC_LANDLORD="…" npx tsx scripts/finish-preprod-txs.ts --submit
-```
-
-The script runs **B2 first and on its own**, so a failure in the B3 path cannot
-leave B2 undone. B3 uses a **new escrow** with the recovered tenant and a fresh
-landlord — the existing escrow’s landlord and arbiter keys were never saved, and
-the landlord is a datum field, not a validator parameter, so the new escrow
-lands at the same script address without changing the deployment. Every read of
-it goes through `readEscrowState`’s `{ tenant, landlord }` filter, so it cannot
-be confused with the old escrow.
-
-After it runs: add the hashes to the README table and to §3 of this file, and
-promote `staging` → `master` again.
-
-`docs/plan-b-fresh-lease.md` is the fallback for the case where the tenant key
-never turns up (it builds an independent lease funded from the faucet). It is
-**not** the path in use: the key was recovered.
+`docs/plan-b-fresh-lease.md` documents a different, **not-taken** fallback for
+the case where the tenant key was never recovered (a wholly fresh,
+faucet-funded lease via `off-chain/scripts/run-fresh-preprod-lease.ts`). It's
+kept for reference only.
 
 ---
 
