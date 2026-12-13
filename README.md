@@ -102,20 +102,37 @@ just test-off-chain
 
 ## Frontend
 
-The `frontend/` directory is a Vite + React + TypeScript app — the shared scaffold for the landlord and tenant screens (Phase 4: D1.1/D1.2/D2.1/D2.2). It wraps the app in MeshJS's `MeshProvider` and renders `<CardanoWallet />` for CIP-30 wallet connect, and imports `alquiler-cardano-off-chain` as a local (`file:../off-chain`) dependency as a smoke test that the package resolves from a browser bundle.
+The `frontend/` directory is a Vite + React + TypeScript console for the two
+sides of a lease (Phase 4: D1.1/D1.2/D2.1/D2.2). It wraps the app in MeshJS's
+`MeshProvider`, connects CIP-30 wallets with `<CardanoWallet />`, and imports
+`alquiler-cardano-off-chain` as a local (`file:../off-chain`) dependency, so the
+browser bundle runs the same builders and readers the Node side does.
 
-It currently ships two placeholder routes awaiting their real screens:
-
-- `/landlord` — D1.1 (dashboard content) / D1.2 (owner wallet connect)
-- `/tenant` — D2.1 (payment screen content) / D2.2 (tenant wallet connect)
+- `/tenant` — pay an installment from the browser (one signature, submitted in
+  place), read the append-only receipt history, see whether the schedule is in
+  arrears, and read the deposit's state.
+- `/landlord` — the lease index, the deposit and rent schedule, and the
+  two-signature actions (release, refund, dispute, resolution) as
+  **build & export**: the console builds and partially signs the transaction
+  and hands out the CBOR, because the second signature has to come from the
+  counterparty's wallet. See `spec/dispute.md`, *The write flow in the
+  frontend*.
+- `/` — the protocol overview the two consoles hang off.
 
 ```bash
-just -f frontend/Justfile dev     # Start the Vite dev server
+just -f frontend/Justfile dev     # Start the Vite dev server (persistent)
 just -f frontend/Justfile build   # Production build
-just -f frontend/Justfile test    # Smoke tests
+just -f frontend/Justfile test    # Vitest suite
 ```
 
-Copy `frontend/.env.example` to `frontend/.env.local` and fill in the Vite-exposed vars (`VITE_CARDANO_NETWORK`, `VITE_DEMETER_API_KEY`) before running against preprod.
+Copy `frontend/.env.example` to `frontend/.env.local` and fill in the
+Vite-exposed vars (`VITE_CARDANO_NETWORK`, `VITE_DEMETER_API_KEY`) before
+running against preprod. The root `just build` and `just test` include this
+component.
+
+To publish the console as a static site, see
+[`docs/deploy-vercel.md`](docs/deploy-vercel.md). It needs no backend: reads go
+to the provider from the browser and signatures come from the user's wallet.
 
 ## Periodic payments (B2/C2)
 
