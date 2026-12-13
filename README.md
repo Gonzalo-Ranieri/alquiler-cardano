@@ -78,6 +78,8 @@ Each ticket is developed on its own branch and only merges into `staging` once t
 
 When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to Demeter's Blockfrost-compatible API (needs `DEMETER_API_KEY`). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
+**Why the root `.env` is committed.** This repo tracks `.env` at the root — normally a signal to look twice. Here it is intentional and holds no secret: every value in it (`CARDANO_NETWORK`, `INDEXER_URL`, `OGMIOS_URL`, …) ships blank, and it is the connection seam described above — a stable, predictable place for a locally provisioned devnet to write non-secret endpoint URLs, read by whichever component needs them, never hand-edited. The actual secrets (`DEMETER_API_KEY`, `MNEMONIC`) live in `off-chain/.env.local` and `frontend/.env.local`, both gitignored and never committed.
+
 ## On-chain: Aiken
 
 The `on-chain/` directory contains the smart contract logic written in Aiken.
