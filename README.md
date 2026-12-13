@@ -257,43 +257,65 @@ mainnet deployment if Gonzalo/Juan want a different arbiter.
 
 ### Parties of the deployed preprod transactions
 
-The two transactions in the table below were signed by **different wallets**
+The transactions in the table below were signed by **different wallets**
 than the demo wallets above. These are the addresses the deployed datums
 actually name — read back from chain, not restated:
 
 | Role | Address (testnet) | Payment key hash | On preprod |
 |------|---|---|---|
-| Escrow tenant & schedule tenant (funded both transactions) | `addr_test1qqqj4087022fccqtuqk7enp024fggvndw6awk8u7xlsvxqgzxflp242qyzkzz7grxqnpt5xsxr5aphxlxnfdegalnwmqdlxxg9` | `012abcfe7a949c600be02deccc2f555284326d76baeb1f9e37e0c301` | 9,947.622391 ₳, 1 UTxO |
-| Escrow landlord & schedule landlord | `addr_test1qzvmfwhd6h0ccp3eeq9d85t6q7yflyeg8gcljannkns652plchvam0wuf7g42wrpnzv7495ddn6fdyg4cu3g4gsdsawsdzprps` | `99b4baedd5df8c0639c80ad3d17a07889f93283a31f97673b4e1aa28` | no history (never funded) |
+| Escrow tenant & schedule tenant (first lease; also the tenant of the second lease below — its mnemonic turned up) | `addr_test1qqqj4087022fccqtuqk7enp024fggvndw6awk8u7xlsvxqgzxflp242qyzkzz7grxqnpt5xsxr5aphxlxnfdegalnwmqdlxxg9` | `012abcfe7a949c600be02deccc2f555284326d76baeb1f9e37e0c301` | 9,947.622391 ₳, 1 UTxO |
+| First lease's escrow landlord & schedule landlord | `addr_test1qzvmfwhd6h0ccp3eeq9d85t6q7yflyeg8gcljannkns652plchvam0wuf7g42wrpnzv7495ddn6fdyg4cu3g4gsdsawsdzprps` | `99b4baedd5df8c0639c80ad3d17a07889f93283a31f97673b4e1aa28` | no history (never funded) |
+| Second lease's escrow landlord (freshly generated for this deployment's B3 — see "Validator coverage") | `addr_test1qpmmsly337akrgte66u9h8wfjwf6m39h9gd0ncyxrh3x5sks52sr4ltdd780hms8gedu8nru54k8xnczq86p9unkjhes7684fv` | — | no history (never funded — it only signs, it never spends) |
 
-Their mnemonics are not in this repo and not recoverable from it — they live
-with whoever holds them, out of band, like the arbiter's.
+The first lease's landlord and arbiter mnemonics are not in this repo and not
+recoverable from it — they live with whoever holds them, out of band. The
+second lease's landlord mnemonic was generated specifically to close B3 (see
+"Validator coverage" below) and, likewise, is not in this repo.
 
 ### Deployed script addresses / policy IDs
 
 | Validator | Script hash | Address / policy ID | Preprod tx | Explorer |
 |---|---|---|---|---|
-| `deposit_escrow` (B1 deposit/release/refund + B3 dispute) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
-| `payment_schedule` (B2, mint) + `payment` (spend) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` (mint only) | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
+| `deposit_escrow` (B1 createDeposit — first lease) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/20aa84d66b2dcd8c1efffbfb82047d1058f0b7ecd5c6c34afa74b600b7e10f85) |
+| `deposit_escrow` (B1 createDeposit — second lease, same address: same arbiter) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `5e334f52471490e75e13373bd1fa8bac8a0d6372d9672091238410db91767389` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/5e334f52471490e75e13373bd1fa8bac8a0d6372d9672091238410db91767389) |
+| `deposit_escrow` (B3 startDispute — second lease) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `df9f40e4d6a0e54d40753f0c382f6d9954ce635c8bbada1df151c31cb60b6da4` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/df9f40e4d6a0e54d40753f0c382f6d9954ce635c8bbada1df151c31cb60b6da4) |
+| `deposit_escrow` (B3 resolveDispute — second lease, to landlord) | `06894386ef3d416a3de05be138241224b6d9207268567965e1f712b8` | `addr_test1wqrgjsuxau75z63aupd7zwpyzgjtdkfqwf59v7t9u8m39wqu2hxqw` | `08fb239936a7f944417db1ca3c9ce12c04162c8ae337fa7d09e7bb101ff2ffb7` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/08fb239936a7f944417db1ca3c9ce12c04162c8ae337fa7d09e7bb101ff2ffb7) |
+| `payment_schedule` (B2, mint) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb` (mint only) | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/aaf78bf914bed16f9921084e0db17753f82785d6702dc9e13f840520cbda48eb) |
+| `payment` (B2, spend — `registerPayment`) | policy id `bf2bd6a3f6771247ee6aabb788a8ce11c9e020d76ae22ea6524f4f87` | `addr_test1wp6lzhf6uf5vqzpqgql5ky20394mtdj4dkk5wv6jsckp9mqgp0h0v` | `5477b12a6e9ba5cf6b0cb9c9a203568814e9e28383e87aec689f595e632c8d01` | [preprod.cardanoscan.io](https://preprod.cardanoscan.io/transaction/5477b12a6e9ba5cf6b0cb9c9a203568814e9e28383e87aec689f595e632c8d01) |
 
 **Validator coverage.** The hackathon rule is at least one real transaction per
-validator. The table above covers `deposit_escrow` (B1) and `payment_schedule`
-(B2, mint). Two are still missing: `payment` (B2, spend — the `registerPayment`
-call) and `deposit_escrow`'s dispute path (B3 — `startDispute` and
-`resolveDispute`). Both are blocked on the signing key of the tenant wallet,
-which is not in this repo; see
-[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md) for the exact
-block, for the transactions that are already built and waiting for a
-signature, and for the provider path that works without an API key.
+validator. **All four are covered**, as of this commit: `deposit_escrow` (B1,
+twice over — the original lease and a second one below), `payment_schedule`
+(B2, mint), `payment` (B2, spend), and `deposit_escrow`'s dispute path (B3,
+both `startDispute` and `resolveDispute`).
 
-The two missing transactions do **not** depend on recovering that key: the
-contract supports a second, independent lease under the same deployment, and
-[`docs/plan-b-fresh-lease.md`](docs/plan-b-fresh-lease.md) documents the
-verified path — generate two wallets, fund the tenant from the faucet, and run
-`off-chain/scripts/run-fresh-preprod-lease.ts` once to cover all four
-validators (`createDeposit` → `createSchedule` → `registerPayment` →
-`startDispute` → `resolveDispute`). The script and the filtered escrow reader
-it depends on are in this commit and covered by tests.
+The tenant mnemonic for the *first* lease (the funded wallet in "Parties of
+the deployed preprod transactions" above) turned up after all — it matches
+that wallet's address and payment key hash exactly. But neither the first
+lease's landlord nor its arbiter mnemonic was ever recoverable, and
+`resolveDispute` needs two of those three signatures — so the still-missing
+`payment` (B2 spend) and `deposit_escrow` (B3) transactions were closed with:
+
+- `payment` (B2 spend) — `registerPayment` run directly against the **first
+  lease's existing schedule**, signed by its recovered tenant. No new
+  schedule needed; a schedule's address is uniquely seeded, so there's only
+  ever one to find.
+- `deposit_escrow` (B3) — a **second, independent lease** under the same
+  deployment (same arbiter key, so the same script address as the first):
+  the recovered tenant (already funded — no faucet needed) paired with a
+  freshly generated landlord, disputed and resolved by tenant + that new
+  landlord. `escrow.ts`'s `readEscrowState({tenant, landlord})` filter keeps
+  every read of it from being confused with the first lease's escrow, which
+  has a different landlord.
+
+Run with `off-chain/scripts/finish-preprod-txs.ts` (the script actually used
+here — it reuses the recovered, already-funded tenant) rather than
+[`docs/plan-b-fresh-lease.md`](docs/plan-b-fresh-lease.md)'s
+`run-fresh-preprod-lease.ts` (written before the tenant mnemonic turned up,
+for a fully-fresh tenant that needs faucet funding — still valid, just not
+the path this deployment took). See
+[`docs/handoff-d3b-preprod.md`](docs/handoff-d3b-preprod.md) for the earlier
+history of this block.
 
 The `deposit_escrow` address was derived **offline**, reproducibly, from the
 built blueprint and the arbiter key hash above (`applyParamsToScript`, the
